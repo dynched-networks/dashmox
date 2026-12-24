@@ -11,10 +11,18 @@ export class ApiRequestError extends Error {
   }
 }
 
-async function request<T>(url: string, init?: RequestInit): Promise<T> {
+type UnauthorizedHandler = () => void;
+let unauthorizedHandler: UnauthorizedHandler | null = null;
+
+/** Called when a protected API request gets HTTP 401. */
+export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
+  unauthorizedHandler = handler;
+}
+
+async function request<T>(url: string, init?: RequestInit, skipUnauthorized = false): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(url, { credentials: 'same-origin', ...init });
   } catch {
     throw new ApiRequestError('Could not reach the Dashmox server. Check that it is running.', 0);
   }
@@ -28,6 +36,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
   if (!response.ok) {
     const body = payload as Partial<ApiErrorBody> | null;
+    if (response.status === 401 && !skipUnauthorized) unauthorizedHandler?.();
     const message =
       body && typeof body.error === 'string' ? body.error : `The request failed (HTTP ${response.status}).`;
     throw new ApiRequestError(message, response.status, body?.plan);
@@ -44,6 +53,10 @@ function jsonRequest(method: string, body?: unknown): RequestInit {
 }
 
 export const api = {
+  login: (password: string): Promise<{ ok: boolean }> =>
+    request<{ ok: boolean }>('/api/auth/login', jsonRequest('POST', { password }), true),
+  logout: (): Promise<{ ok: boolean }> =>
+    request<{ ok: boolean }>('/api/auth/logout', jsonRequest('POST'), true),
   getOverview: (): Promise<Overview> => request<Overview>('/api/overview'),
   getRuns: (): Promise<MigrationRun[]> => request<MigrationRun[]>('/api/migrations'),
   planMigration: (body: PlanRequest): Promise<MigrationPlan> =>

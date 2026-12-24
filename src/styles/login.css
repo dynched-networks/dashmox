@@ -1,0 +1,197 @@
+/* ==========================================================================
+   Sign-in screen
+   ========================================================================== */
+
+.login-screen {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 28px 20px;
+}
+
+.login-card {
+  width: min(440px, 100%);
+  border-radius: 26px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+  animation: dm-modal-in 0.3s var(--ease) both;
+}
+
+.login-card__head {
+  padding: 26px 28px 22px;
+  border-bottom: 1px solid var(--border);
+  background:
+    radial-gradient(420px 190px at 100% -40%, var(--accent-soft), transparent 72%),
+    linear-gradient(180deg, color-mix(in srgb, var(--surface-2) 55%, transparent), transparent);
+}
+
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.login-brand__text {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.login-brand__name {
+  font-size: 28px;
+}
+.login-brand__sub {
+  margin-top: 0;
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+
+.login-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 28px 26px;
+}
+.login-card__intro {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.login-card__intro .eyebrow svg {
+  color: var(--accent-text);
+}
+.login-card__intro h1 {
+  margin: 0;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+}
+.login-card__intro p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.login-card .notice {
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 2px;
+}
+.login-password {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.login-password .input {
+  height: 46px;
+  padding-right: 48px;
+  font-size: 14px;
+}
+.login-password__toggle {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  transform: translateY(-50%);
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.login-password__toggle:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+.login-form .form-error {
+  margin: 0;
+  align-items: flex-start;
+  line-height: 1.4;
+}
+.login-submit {
+  width: 100%;
+  height: 46px;
+  margin-top: 2px;
+  font-size: 14px;
+}
+
+.login-card__foot {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 2px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.login-card__foot svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--faint);
+}
+.login-card__foot code {
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .login-screen {
+    padding: 16px;
+  }
+  .login-card {
+    border-radius: 22px;
+  }
+  .login-card__head {
+    padding: 20px 20px 18px;
+  }
+  .login-brand {
+    gap: 12px;
+  }
+  .login-brand__name {
+    font-size: 24px;
+  }
+  .login-brand__sub {
+    gap: 5px;
+    font-size: 8px;
+    letter-spacing: 0.08em;
+  }
+  .login-card__body {
+    padding: 20px 20px 22px;
+  }
+  .login-card__intro h1 {
+    font-size: 28px;
+  }
+  .login-password .input {
+    font-size: 16px;
+  }
+  .login-password__toggle {
+    right: 4px;
+    width: 38px;
+    height: 38px;
+  }
+}

@@ -2,7 +2,7 @@
 
 A customizable Proxmox VE dashboard with a focused storage management feature: move every disk for one VM or a saved group of VMs to a new storage in one operation.
 
-Dashmox is an initial proof of concept. It runs as a single Docker container and starts in a built-in demo mode, so you can try every screen before connecting a real cluster.
+Dashmox is an initial proof of concept. It runs as a single Docker container and starts in a built-in demo mode, so you can try every screen before connecting a real cluster. A sign-in page protects the cockpit with one admin password.
 
 ## What it does
 
@@ -18,12 +18,12 @@ Requires Node.js 22 or newer. Demo mode uses a simulated cluster named "Northsta
 ```bash
 npm install
 npm run build
-PORT=8080 npm start
+DASHMOX_ADMIN_PASSWORD='choose-a-strong-password' PORT=8080 npm start
 ```
 
-Open http://localhost:8080.
+Open http://localhost:8080 and sign in with the password you set.
 
-For development with hot reload, run `npm run dev`. The API listens on port 8787 and Vite serves the UI on http://localhost:3000 with an `/api` proxy.
+For development with hot reload, set `DASHMOX_ADMIN_PASSWORD` and run `npm run dev`. The API listens on port 8787 and Vite serves the UI on http://localhost:3000 with an `/api` proxy.
 
 ## Run with Docker
 
@@ -31,19 +31,31 @@ Build the image and start the demo:
 
 ```bash
 docker build -t dashmox:0.1.0 .
-docker run --rm -p 34501:8080 -v dashmox-data:/data dashmox:0.1.0
+docker run --rm -p 34501:8080 -e DASHMOX_ADMIN_PASSWORD='choose-a-strong-password' -v dashmox-data:/data dashmox:0.1.0
 ```
 
-Open http://localhost:34501. The app listens on port 8080 inside the container, and Docker publishes it on host port 34501. Live-mode run history is stored in the `/data` volume; demo mode keeps runs in memory.
+Open http://localhost:34501 and sign in with the admin password. The app listens on port 8080 inside the container, and Docker publishes it on host port 34501. Live-mode run history is stored in the `/data` volume; demo mode keeps runs in memory.
 
 Or use Docker Compose:
 
 ```bash
-cp .env.example .env   # optional: edit the host port and live mode
+cp .env.example .env   # set DASHMOX_ADMIN_PASSWORD and, if needed, the host port and live mode
 docker compose up --build -d
 ```
 
+Set `DASHMOX_ADMIN_PASSWORD` in `.env` before the first start. `.env.example` leaves it empty. Compose stops with an error if the password is missing or empty.
+
 Open http://localhost:34501. To change the Docker host port for Compose, set `DASHMOX_HOST_PORT` in `.env` and run `docker compose up -d` again. You do not need to edit `docker-compose.yml`. The app still listens on port 8080 inside the container. For `docker run`, change the left side of the `-p` value instead.
+
+## Sign in
+
+Dashmox shows a sign-in page before it loads the cockpit. Set the admin password with `DASHMOX_ADMIN_PASSWORD` (at least 8 characters). The server reads it at startup.
+
+- A correct sign-in sets a signed, HttpOnly session cookie that lasts 12 hours. Use **Sign out** in the top bar to end the session.
+- Each client address gets 8 wrong-password tries in a 5-minute window. After that, sign-in is paused until the window ends. The server uses the address it sees, so behind Docker or a reverse proxy all clients share one limit.
+- Only `GET /api/health`, `POST /api/auth/login`, and `POST /api/auth/logout` answer without a session. Every other `/api` route returns `401` until you sign in.
+- Sessions live in server memory. Restarting the server signs you out. Changing the password ends all sessions.
+- Dashmox has no built-in HTTPS. Put it behind an HTTPS reverse proxy or VPN before you use it outside a trusted network. The session cookie gets the `Secure` flag when Dashmox sees an HTTPS request.
 
 ## Connect a live Proxmox cluster
 
@@ -51,6 +63,7 @@ Set these environment variables in `.env`. For `docker run`, pass the container 
 
 | Variable | Default | Notes |
 | --- | --- | --- |
+| `DASHMOX_ADMIN_PASSWORD` | required | Password for the Dashmox sign-in page. Use at least 8 characters; longer is better. Dashmox will not start without it. Changing it signs out all sessions. |
 | `DEMO_MODE` | auto | `true` forces demo. `false` forces live. If unset, Dashmox uses live when `PROXMOX_HOST` is set, otherwise demo. |
 | `PROXMOX_HOST` | — | Full URL such as `https://pve.example.com:8006`, or a bare host such as `pve.example.com`. A bare host without a port defaults to `https://<host>:8006`. |
 | `PROXMOX_TOKEN_ID` | — | API token ID, for example `dashmox@pve!dashmox`. Recommended. |
@@ -96,7 +109,7 @@ Safety checks in the planner:
 ## Important limitations
 
 - **Same node only.** Proxmox's `move_disk` API moves a disk to a storage available on the VM's current node. Dashmox does not migrate VMs between nodes. To move a VM's disks to storage that exists only on another node, migrate the whole VM in Proxmox first.
-- **Proof of concept security.** Dashmox has no login, user accounts, or HTTPS. Anyone who can reach the port can move disks in live mode. Put it behind a trusted network, VPN, or authenticated reverse proxy. Do not expose it to the internet.
+- **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state and move disks in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
 - **Demo resets.** Demo runs live in memory and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever.
 - **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups are stored in `localStorage` per browser and per mode.
 - **Single process, no queue.** One server process runs migrations sequentially. There is no locking across multiple container replicas.
@@ -104,9 +117,13 @@ Safety checks in the planner:
 
 ## API
 
+All API routes except `GET /api/health`, `POST /api/auth/login`, and `POST /api/auth/logout` need a valid session cookie.
+
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/health` | Health check with current mode. |
+| `GET` | `/api/health` | Health check with current mode. Public. |
+| `POST` | `/api/auth/login` | Sign in with `{ "password": "..." }`. Sets the session cookie. |
+| `POST` | `/api/auth/logout` | End the current session and clear the cookie. |
 | `GET` | `/api/overview` | Cluster, node, VM, and storage summary. |
 | `POST` | `/api/migrations/plan` | Build a side-effect-free plan from fresh facts. |
 | `GET` | `/api/migrations` | List runs. |

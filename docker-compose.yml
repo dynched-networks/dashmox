@@ -10,6 +10,7 @@ services:
     environment:
       PORT: 8080
       DATA_DIR: /data
+      DASHMOX_ADMIN_PASSWORD: "${DASHMOX_ADMIN_PASSWORD:?Set DASHMOX_ADMIN_PASSWORD in .env (at least 8 characters).}"
       # Demo mode is the default. For a live Proxmox connection, copy .env.example
       # to .env, set DEMO_MODE=false, and fill in PROXMOX_* values.
       DEMO_MODE: ${DEMO_MODE:-true}

@@ -1,4 +1,4 @@
-import { ArrowLeftRight, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeftRight, LogOut, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import type { Overview } from '../../shared/types';
 import { formatClock, formatDateTime } from '../lib/format';
 import { VIEW_TITLES, type View } from '../lib/nav';
@@ -11,9 +11,19 @@ interface TopbarProps {
   onRefresh: () => void;
   onOpenCustomize: () => void;
   onOpenWizard: () => void;
+  onSignOut: () => void;
 }
 
-export function Topbar({ view, overview, syncedAt, refreshing, onRefresh, onOpenCustomize, onOpenWizard }: TopbarProps) {
+export function Topbar({
+  view,
+  overview,
+  syncedAt,
+  refreshing,
+  onRefresh,
+  onOpenCustomize,
+  onOpenWizard,
+  onSignOut,
+}: TopbarProps) {
   const demo = overview.mode === 'demo';
   return (
     <header className="topbar">
@@ -48,6 +58,9 @@ export function Topbar({ view, overview, syncedAt, refreshing, onRefresh, onOpen
           title="Customize appearance"
         >
           <SlidersHorizontal size={17} />
+        </button>
+        <button type="button" className="icon-btn" onClick={onSignOut} aria-label="Sign out" title="Sign out">
+          <LogOut size={17} />
         </button>
         <button type="button" className="btn btn--primary topbar__cta" onClick={onOpenWizard}>
           <ArrowLeftRight size={16} />

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, LoaderCircle, RefreshCw } from 'lucide-react';
 import type { MigrationRun, Overview } from '../shared/types';
-import { api } from './api';
+import { ApiRequestError, api, setUnauthorizedHandler } from './api';
 import { CustomizePanel } from './components/CustomizePanel';
 import { LogoMark } from './components/Logo';
 import { MigrationWizard } from './components/MigrationWizard';
@@ -11,6 +11,7 @@ import { Topbar } from './components/Topbar';
 import { loadGroups, saveGroups, type VmGroup } from './lib/groups';
 import { hashForView, viewFromHash, type View } from './lib/nav';
 import { DEFAULT_PREFS, applyPrefs, loadPrefs, savePrefs, type Prefs } from './lib/prefs';
+import { LoginPage } from './pages/LoginPage';
 import { MigrationsPage } from './pages/MigrationsPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { StoragePage } from './pages/StoragePage';
@@ -78,6 +79,8 @@ function ErrorScreen({ message, onRetry }: ErrorScreenProps) {
 export default function App() {
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs());
   const [view, setView] = useState<View>(() => viewFromHash());
+  const [auth, setAuth] = useState<'checking' | 'in' | 'out'>('checking');
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [overview, setOverview] = useState<Overview | null>(null);
   const [runs, setRuns] = useState<MigrationRun[]>([]);
   const [groups, setGroups] = useState<VmGroup[]>([]);
@@ -89,6 +92,7 @@ export default function App() {
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
+  const authEpoch = useRef(0);
   const overviewRef = useRef<Overview | null>(null);
   const overviewInFlight = useRef(false);
   const runsInFlight = useRef(false);
@@ -125,42 +129,83 @@ export default function App() {
     [dismissToast],
   );
 
-  const refreshOverview = useCallback(async (quiet = false): Promise<void> => {
-    if (overviewInFlight.current) return;
-    overviewInFlight.current = true;
-    if (!quiet) setRefreshing(true);
-    try {
-      const data = await api.getOverview();
-      overviewRef.current = data;
-      setOverview(data);
-      setBootError(null);
-      setRefreshError(null);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not load cluster data.';
-      if (overviewRef.current) setRefreshError(message);
-      else setBootError(message);
-    } finally {
-      overviewInFlight.current = false;
-      setRefreshing(false);
-    }
+  const showLogin = useCallback((notice: string | null = null): void => {
+    authEpoch.current += 1;
+    overviewInFlight.current = false;
+    runsInFlight.current = false;
+    overviewRef.current = null;
+    groupsModeRef.current = null;
+    previousActiveRuns.current = false;
+    setOverview(null);
+    setRuns([]);
+    setGroups([]);
+    setBootError(null);
+    setRefreshError(null);
+    setRefreshing(false);
+    setCustomizeOpen(false);
+    setWizardSeed(null);
+    setFocusRunId(null);
+    setToasts([]);
+    setLoginNotice(notice);
+    setAuth('out');
   }, []);
+
+  const refreshOverview = useCallback(
+    async (quiet = false, bootCheck = false): Promise<void> => {
+      if (overviewInFlight.current) return;
+      const epoch = authEpoch.current;
+      overviewInFlight.current = true;
+      if (!quiet) setRefreshing(true);
+      try {
+        const data = await api.getOverview();
+        if (epoch !== authEpoch.current) return;
+        overviewRef.current = data;
+        setOverview(data);
+        setBootError(null);
+        setRefreshError(null);
+        if (bootCheck) setAuth('in');
+      } catch (error) {
+        if (epoch !== authEpoch.current) return;
+        if (error instanceof ApiRequestError && error.status === 401) {
+          showLogin(bootCheck ? null : 'Your session ended. Sign in again.');
+          return;
+        }
+        const message = error instanceof Error ? error.message : 'Could not load cluster data.';
+        if (bootCheck) setBootError(message);
+        else if (overviewRef.current) setRefreshError(message);
+      } finally {
+        if (epoch === authEpoch.current) {
+          overviewInFlight.current = false;
+          setRefreshing(false);
+        }
+      }
+    },
+    [showLogin],
+  );
 
   const refreshRuns = useCallback(async (): Promise<void> => {
     if (runsInFlight.current) return;
+    const epoch = authEpoch.current;
     runsInFlight.current = true;
     try {
       const data = await api.getRuns();
+      if (epoch !== authEpoch.current) return;
       setRuns(data);
     } catch {
       // Run polling is best-effort. The next poll retries while a run is active.
     } finally {
-      runsInFlight.current = false;
+      if (epoch === authEpoch.current) runsInFlight.current = false;
     }
   }, []);
 
-  // Initial loads and the 15-second overview refresh.
+  // Check the session once at startup.
   useEffect(() => {
-    void refreshOverview();
+    void refreshOverview(false, true);
+  }, [refreshOverview]);
+
+  // Load runs and refresh overview while signed in.
+  useEffect(() => {
+    if (auth !== 'in') return;
     void refreshRuns();
     const timer = window.setInterval(() => {
       if (document.visibilityState === 'visible') void refreshOverview(true);
@@ -173,7 +218,16 @@ export default function App() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [refreshOverview, refreshRuns]);
+  }, [auth, refreshOverview, refreshRuns]);
+
+  // Any protected request that gets HTTP 401 sends the user back to the login page.
+  useEffect(() => {
+    if (auth !== 'in') return;
+    setUnauthorizedHandler(() => {
+      showLogin('Your session ended. Sign in again.');
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [auth, showLogin]);
 
   // Load saved groups once the server mode is known.
   const mode = overview?.mode ?? null;
@@ -186,19 +240,19 @@ export default function App() {
   const hasActiveRuns = runs.some((run) => run.status === 'queued' || run.status === 'running');
 
   useEffect(() => {
-    if (!hasActiveRuns) return;
+    if (auth !== 'in' || !hasActiveRuns) return;
     const timer = window.setInterval(() => {
       void refreshRuns();
     }, 900);
     return () => window.clearInterval(timer);
-  }, [hasActiveRuns, refreshRuns]);
+  }, [auth, hasActiveRuns, refreshRuns]);
 
   // When the last active run finishes, read storage usage and VM state again.
   useEffect(() => {
     const wasActive = previousActiveRuns.current;
     previousActiveRuns.current = hasActiveRuns;
-    if (wasActive && !hasActiveRuns) void refreshOverview(true);
-  }, [hasActiveRuns, refreshOverview]);
+    if (wasActive && !hasActiveRuns && auth === 'in') void refreshOverview(true);
+  }, [auth, hasActiveRuns, refreshOverview]);
 
   const updateGroups = useCallback((next: VmGroup[]): void => {
     setGroups(next);
@@ -226,14 +280,39 @@ export default function App() {
     openWizard(vmIds);
   };
 
-  if (!overview && !bootError) return <BootScreen />;
+  const handleSignedIn = useCallback((): void => {
+    authEpoch.current += 1;
+    overviewInFlight.current = false;
+    runsInFlight.current = false;
+    overviewRef.current = null;
+    setLoginNotice(null);
+    setBootError(null);
+    setRefreshError(null);
+    setAuth('in');
+    void refreshOverview(false, true);
+  }, [refreshOverview]);
+
+  const handleSignOut = useCallback((): void => {
+    void (async () => {
+      try {
+        await api.logout();
+      } catch {
+        // Clear local state even if the server cannot be reached.
+      }
+      showLogin(null);
+    })();
+  }, [showLogin]);
+
+  if (auth === 'out') {
+    return <LoginPage notice={loginNotice} onSignedIn={handleSignedIn} />;
+  }
   if (!overview && bootError) {
     return (
       <ErrorScreen
         message={bootError}
         onRetry={() => {
           setBootError(null);
-          void refreshOverview();
+          void refreshOverview(false, true);
         }}
       />
     );
@@ -259,6 +338,7 @@ export default function App() {
           onRefresh={() => void refreshOverview()}
           onOpenCustomize={() => setCustomizeOpen(true)}
           onOpenWizard={() => openWizard([])}
+          onSignOut={handleSignOut}
         />
 
         {refreshError && (

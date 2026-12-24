@@ -15,6 +15,7 @@ export interface AppConfig {
   port: number;
   host: string;
   dataDir: string;
+  adminPassword: string;
   proxmox: ProxmoxSettings | null;
 }
 
@@ -71,11 +72,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error(`DEMO_MODE must be true or false (received "${env.DEMO_MODE}").`);
   }
 
+  const adminPassword = env.DASHMOX_ADMIN_PASSWORD ?? '';
+  if (!adminPassword.trim()) {
+    throw new Error('DASHMOX_ADMIN_PASSWORD is required. Set the admin password for the Dashmox login.');
+  }
+  if (adminPassword.length < 8) {
+    throw new Error('DASHMOX_ADMIN_PASSWORD must be at least 8 characters.');
+  }
+
   const base: AppConfig = {
     mode,
     port: parsePort(env.PORT),
     host: env.HOST?.trim() || '0.0.0.0',
     dataDir: env.DATA_DIR?.trim() || path.resolve(process.cwd(), 'data'),
+    adminPassword,
     proxmox: null,
   };
 

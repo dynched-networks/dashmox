@@ -11,6 +11,7 @@ import './styles/storage.css';
 import './styles/migrations.css';
 import './styles/wizard.css';
 import './styles/panels.css';
+import './styles/login.css';
 import './styles/responsive.css';
 import App from './App';
 

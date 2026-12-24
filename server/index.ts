@@ -5,6 +5,14 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import type { MigrationJob, MigrationRun } from '../shared/types.js';
+import {
+  AuthManager,
+  LoginThrottle,
+  SESSION_COOKIE,
+  isSecureRequest,
+  readCookie,
+  requireSession,
+} from './auth.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { DemoEngine } from './demo.js';
 import type { StorageEngine } from './engine.js';
@@ -29,6 +37,8 @@ function createEngine(cfg: AppConfig): StorageEngine {
 }
 
 const app = express();
+const auth = new AuthManager(config.adminPassword);
+const loginThrottle = new LoginThrottle();
 const engine = createEngine(config);
 const store = new RunStore(
   config.mode === 'live' ? path.join(config.dataDir, 'dashmox.json') : null,
@@ -42,11 +52,70 @@ app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   next();
 });
-app.use(express.json({ limit: '256kb' }));
+// Mark every API response, including parser and gate errors, as non-cacheable.
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
 
+const jsonBody = express.json({ limit: '256kb' });
+
+// Public routes: health for container checks, plus the sign-in/out endpoints.
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, mode: config.mode, time: new Date().toISOString() });
 });
+
+app.post('/api/auth/login', jsonBody, (req, res) => {
+  const clientKey = req.socket.remoteAddress ?? 'unknown';
+  const lockedMs = loginThrottle.lockedFor(clientKey);
+  if (lockedMs > 0) {
+    const minutes = Math.max(1, Math.ceil(lockedMs / 60_000));
+    res.setHeader('Retry-After', String(Math.ceil(lockedMs / 1000)));
+    res.status(429).json({
+      error: `Too many sign-in attempts. Try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+    });
+    return;
+  }
+
+  const body = req.body as { password?: unknown } | undefined;
+  const password = body?.password;
+  if (typeof password !== 'string' || password.length === 0) {
+    res.status(400).json({ error: 'Enter the admin password.' });
+    return;
+  }
+  if (!auth.verifyPassword(password)) {
+    loginThrottle.recordFailure(clientKey);
+    res.status(401).json({ error: 'Incorrect password.' });
+    return;
+  }
+
+  loginThrottle.clear(clientKey);
+  const session = auth.createSession();
+  res.cookie(SESSION_COOKIE, session.value, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecureRequest(req),
+    path: '/',
+    maxAge: session.maxAgeMs,
+  });
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/logout', (req, res) => {
+  auth.revoke(readCookie(req.headers.cookie, SESSION_COOKIE));
+  res.clearCookie(SESSION_COOKIE, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isSecureRequest(req),
+    path: '/',
+  });
+  res.json({ ok: true });
+});
+
+// Every other API route needs a valid session. Check the session before reading
+// the request body so unauthenticated calls always get 401.
+app.use('/api', requireSession(auth));
+app.use('/api', jsonBody);
 
 app.get('/api/overview', async (_req, res) => {
   res.json(await engine.getOverview());
@@ -193,6 +262,10 @@ app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
   }
   if (error instanceof SyntaxError && 'body' in error) {
     res.status(400).json({ error: 'Request body must be valid JSON.' });
+    return;
+  }
+  if (typeof error === 'object' && error !== null && 'status' in error && error.status === 413) {
+    res.status(413).json({ error: 'Request body is too large.' });
     return;
   }
   if (error instanceof ProxmoxHttpError || error instanceof UpstreamError) {

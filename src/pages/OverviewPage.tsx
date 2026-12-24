@@ -4,6 +4,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ArrowUpRight,
+  Check,
   ChevronRight,
   Cpu,
   HardDrive,
@@ -12,6 +13,8 @@ import {
   Plus,
   Server,
 } from 'lucide-react';
+import { isNodeAcknowledgedOffline, summarizeNodeAvailability } from '../../shared/nodeHealth';
+import type { AppSettings } from '../../shared/settings';
 import type { MigrationRun, Overview, VmInfo } from '../../shared/types';
 import { formatBytes, formatPercent, formatRelative, formatUptime, pluralize, storageTypeLabel } from '../lib/format';
 import { resolveGroupMembers, type VmGroup } from '../lib/groups';
@@ -23,6 +26,9 @@ interface OverviewPageProps {
   overview: Overview;
   groups: VmGroup[];
   runs: MigrationRun[];
+  settings: AppSettings;
+  settingsSaving: boolean;
+  onSetNodeAcknowledged: (node: string, acknowledged: boolean) => void;
   onNavigate: (view: View) => void;
   onOpenWizard: () => void;
   onMoveVmIds: (vmIds: number[]) => void;
@@ -37,6 +43,9 @@ export function OverviewPage({
   overview,
   groups,
   runs,
+  settings,
+  settingsSaving,
+  onSetNodeAcknowledged,
   onNavigate,
   onOpenWizard,
   onMoveVmIds,
@@ -46,11 +55,29 @@ export function OverviewPage({
   const workloads = overview.vms.filter((vm) => vm.type === 'qemu' && !vm.template);
   const containers = overview.vms.filter((vm) => vm.type === 'lxc' && !vm.template);
   const runningVms = workloads.filter((vm) => vm.status === 'running').length;
-  const offlineNodes = overview.nodeCount - overview.onlineNodes;
-  const allOnline = overview.nodeCount > 0 && offlineNodes === 0;
+  const availability = summarizeNodeAvailability(nodes, settings);
+  const allOnline = availability.allOnline;
   const quorate = overview.quorum;
-  const healthy = allOnline && quorate !== false;
+  const healthy = overview.nodeCount > 0 && availability.allAccountedFor && quorate !== false;
+  const ackedOfflineCount = availability.acknowledgedOffline.length;
+  const attentionCount = availability.needsAttention.length;
 
+  const issueParts: string[] = [];
+  if (availability.unacknowledgedOffline.length > 0) {
+    issueParts.push(`offline: ${availability.unacknowledgedOffline.join(', ')}`);
+  }
+  if (availability.unknown.length > 0) {
+    issueParts.push(`status unknown: ${availability.unknown.join(', ')}`);
+  }
+  const issueSentence =
+    issueParts.length > 0
+      ? `${issueParts[0]!.charAt(0).toUpperCase()}${issueParts[0]!.slice(1)}${issueParts
+          .slice(1)
+          .map((part) => `; ${part}`)
+          .join('')}.`
+      : '';
+
+  const onlineAre = overview.onlineNodes === 1 ? 'is' : 'are';
   let headline: string;
   let subline: string;
   if (overview.nodeCount === 0) {
@@ -58,17 +85,39 @@ export function OverviewPage({
     subline = 'Dashmox reached the API but did not find any cluster nodes.';
   } else if (quorate === false) {
     headline = 'Quorum is lost.';
-    subline = 'The cluster has no quorum. Check cluster membership before you start a migration.';
-  } else if (!allOnline) {
+    subline =
+      ackedOfflineCount > 0
+        ? `The cluster has no quorum. ${pluralize(ackedOfflineCount, 'node')} ${ackedOfflineCount === 1 ? 'is' : 'are'} offline as planned, but quorum still needs attention. Check cluster membership before you start a migration.`
+        : 'The cluster has no quorum. Check cluster membership before you start a migration.';
+  } else if (attentionCount > 0) {
     headline = 'Cluster needs attention.';
-    subline = `${overview.onlineNodes} of ${overview.nodeCount} nodes are online${quorate ? ' · quorum is held' : ''}. Check the offline node before you start a migration.`;
+    const plannedNote =
+      ackedOfflineCount > 0
+        ? ` ${pluralize(ackedOfflineCount, 'node')} ${ackedOfflineCount === 1 ? 'is' : 'are'} offline as planned.`
+        : '';
+    subline = `${overview.onlineNodes} of ${overview.nodeCount} nodes ${onlineAre} online${quorate ? ' · quorum is held' : ''}. ${issueSentence}${plannedNote} Check ${attentionCount === 1 ? 'the node' : 'the nodes'} before you start a migration.`;
   } else if (quorate === null) {
     headline = 'Cluster is reachable.';
-    subline = `All ${overview.nodeCount} nodes are online. Proxmox did not report quorum state.`;
+    subline =
+      ackedOfflineCount > 0
+        ? `${overview.onlineNodes} of ${overview.nodeCount} nodes ${onlineAre} online. ${pluralize(ackedOfflineCount, 'node')} offline as planned. Proxmox did not report quorum state.`
+        : `All ${overview.nodeCount} nodes are online. Proxmox did not report quorum state.`;
   } else {
     headline = 'Quorum is holding.';
-    subline = `All ${overview.nodeCount} nodes are online and the cluster is ready for work.`;
+    subline =
+      ackedOfflineCount > 0
+        ? `${overview.onlineNodes} of ${overview.nodeCount} nodes ${onlineAre} online. ${pluralize(ackedOfflineCount, 'node')} offline as planned. The cluster is ready for work.`
+        : `All ${overview.nodeCount} nodes are online and the cluster is ready for work.`;
   }
+  const nodeFoot = allOnline
+    ? 'Every node is reporting.'
+    : attentionCount > 0
+      ? ackedOfflineCount > 0 || availability.unknown.length > 0
+        ? `${attentionCount === 1 ? '1 node needs attention' : `${attentionCount} nodes need attention`}${ackedOfflineCount > 0 ? ` · ${ackedOfflineCount} offline as planned.` : '.'}`
+        : `${pluralize(attentionCount, 'node')} offline.`
+      : ackedOfflineCount > 0
+        ? `${pluralize(ackedOfflineCount, 'node')} offline as planned.`
+        : 'Waiting for node data.';
 
   const quorumLabel = quorate === true ? 'held' : quorate === false ? 'lost' : 'not reported';
   const onlineNodeList = nodes.filter((node) => node.status === 'online');
@@ -114,7 +163,13 @@ export function OverviewPage({
               <Server size={13} />
               {overview.onlineNodes}/{overview.nodeCount} nodes online
             </span>
-            <span className="chip">
+            {ackedOfflineCount > 0 && (
+              <span className="chip chip--planned">
+                <Check size={13} />
+                {pluralize(ackedOfflineCount, 'node')} offline as planned
+              </span>
+            )}
+            <span className={`chip ${quorate === false ? 'chip--alert' : ''}`}>
               <Activity size={13} />
               Quorum {quorumLabel}
             </span>
@@ -140,22 +195,24 @@ export function OverviewPage({
             <span>/ {overview.nodeCount} online</span>
           </div>
           <div className="node-leds">
-            {nodes.slice(0, 5).map((node) => (
-              <span key={node.node} className="node-led" title={`${node.node}: ${node.status}`}>
-                <i className={`led ${node.status === 'online' ? 'is-on' : 'is-off'}`} />
-                {node.node}
-              </span>
-            ))}
+            {nodes.slice(0, 5).map((node) => {
+              const online = node.status === 'online';
+              const ackedOffline = isNodeAcknowledgedOffline(node, settings);
+              return (
+                <span
+                  key={node.node}
+                  className={`node-led ${ackedOffline ? 'is-acked' : ''}`}
+                  title={ackedOffline ? `${node.node}: offline as planned` : `${node.node}: ${node.status}`}
+                >
+                  <i className={`led ${online ? 'is-on' : ackedOffline ? 'is-acked' : 'is-off'}`} />
+                  {node.node}
+                </span>
+              );
+            })}
             {nodes.length > 5 && <span className="node-led node-led--more">+{nodes.length - 5}</span>}
             {nodes.length === 0 && <span className="muted">No nodes reported</span>}
           </div>
-          <p className="kpi__foot">
-            {allOnline
-              ? 'Every node is reporting.'
-              : offlineNodes > 0
-                ? `${pluralize(offlineNodes, 'node')} offline.`
-                : 'Waiting for node data.'}
-          </p>
+          <p className="kpi__foot">{nodeFoot}</p>
         </article>
 
         <article className="kpi">
@@ -268,14 +325,45 @@ export function OverviewPage({
             <div className="node-list">
               {nodes.map((node) => {
                 const online = node.status === 'online';
+                const ackedOffline = isNodeAcknowledgedOffline(node, settings);
+                const canAcknowledge = node.status === 'offline' && !ackedOffline;
                 const memFractionNode = node.maxmem > 0 ? node.mem / node.maxmem : 0;
                 return (
-                  <div className={`node-row ${online ? '' : 'is-offline'}`} key={node.node}>
+                  <div
+                    className={`node-row ${online ? '' : ackedOffline ? 'is-acked' : 'is-offline'}`}
+                    key={node.node}
+                  >
                     <div className="node-row__id">
-                      <span className={`led ${online ? 'is-on' : 'is-off'}`} />
+                      <span className={`led ${online ? 'is-on' : ackedOffline ? 'is-acked' : 'is-off'}`} />
                       <div>
                         <strong>{node.node}</strong>
-                        <span>{online ? `Up ${formatUptime(node.uptimeSec)}` : 'Node offline'}</span>
+                        <span className="node-row__state">
+                          {online
+                            ? `Up ${formatUptime(node.uptimeSec)}`
+                            : ackedOffline
+                              ? 'Offline as planned'
+                              : node.status === 'offline'
+                                ? 'Node offline'
+                                : 'Status unknown'}
+                          {ackedOffline && (
+                            <em className="node-ack-tag">
+                              <Check size={11} />
+                              Acknowledged
+                            </em>
+                          )}
+                          {canAcknowledge && (
+                            <button
+                              type="button"
+                              className="node-ack-action"
+                              onClick={() => onSetNodeAcknowledged(node.node, true)}
+                              disabled={settingsSaving}
+                              aria-label={`Acknowledge ${node.node} as offline`}
+                              title="Stop warning about this offline node"
+                            >
+                              Acknowledge
+                            </button>
+                          )}
+                        </span>
                       </div>
                     </div>
                     <div className="node-row__metric">

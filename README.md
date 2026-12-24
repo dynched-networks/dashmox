@@ -6,7 +6,7 @@ Dashmox is an initial proof of concept. It runs as a single Docker container and
 
 ## What it does
 
-- **Cluster overview** — quorum, nodes, CPU, memory, storage totals, workload shortcuts, and recent moves.
+- **Cluster overview** — quorum, nodes, CPU, memory, storage totals, workload shortcuts, recent moves, and calm states for planned offline nodes.
 - **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core", either by hand or with live filters such as "uses ceph-hdd" or "shared storage only".
 - **Storage** — per-datastore capacity, usage, content types, formats, and node availability.
 - **Storage moves** — a three-step wizard (Sources → Target → Review) that plans and runs all disk moves for a VM or group.
@@ -29,6 +29,16 @@ Filter rules (every active rule must match):
 - **Pool** — VMs in any selected pool.
 
 Containers and templates are never included in workload groups; migrations support QEMU virtual machines only. If Dashmox cannot read a VM configuration, that VM does not match storage rules and shows "storage not read" in the editor. Filter groups refresh when the overview refreshes, when you press refresh, and after a migration finishes. In live mode Dashmox caches VM storage lists for up to 30 seconds to keep large clusters responsive; storage moves made in Dashmox refresh them at once, while changes made directly in Proxmox can take up to 30 seconds to show. Saved filter values that no longer exist in the cluster stay visible in the editor so you can remove them. The demo "Data services" group uses a Pool filter.
+
+## Node acknowledgements
+
+If you keep some nodes powered off on purpose, you can acknowledge them so Dashmox does not show an alarm.
+
+- Open **Node settings** in the sidebar or top bar. Switch on **Acknowledge** for each node you stop on purpose. You can do this while the node is online, before you shut it down.
+- An acknowledgement applies only while the node is offline. The overview stays calm, shows how many nodes are offline as planned, and keeps the node name visible.
+- When a node is offline and not yet acknowledged, choose **Acknowledge** on its row in **Cluster nodes** on the Overview page.
+- Acknowledgements do not hide real problems. Lost quorum still shows a warning, and a node with unknown status still needs attention. Migration planning still treats acknowledged nodes as offline and never targets them.
+- Live mode saves acknowledgements to `DATA_DIR/settings.json` on the Dashmox server, so every browser sees them. If the file cannot be written, Dashmox keeps the old settings and shows an error. If another browser saved settings first, Dashmox asks you to check the latest state before you try again. Demo mode keeps settings in memory until the server restarts. Saved names that are not in the current cluster stay listed in **Node settings** so you can remove them.
 
 ## Quick start (demo)
 
@@ -53,7 +63,7 @@ docker build -t dashmox:0.1.0 .
 docker run --rm -p 34501:8080 -e DASHMOX_ADMIN_PASSWORD='choose-a-strong-password' -v dashmox-data:/data dashmox:0.1.0
 ```
 
-Open http://localhost:34501 and sign in with the admin password. The app listens on port 8080 inside the container, and Docker publishes it on host port 34501. Live-mode run history is stored in the `/data` volume; demo mode keeps runs in memory.
+Open http://localhost:34501 and sign in with the admin password. The app listens on port 8080 inside the container, and Docker publishes it on host port 34501. Live-mode run history and node settings are stored in the `/data` volume; demo mode keeps runs and settings in memory.
 
 Or use Docker Compose:
 
@@ -152,8 +162,8 @@ When you press start, the server rebuilds the plan again from fresh facts and re
 - **Storage moves stay on one node.** Proxmox's `move_disk` API moves a disk to a storage available on the VM's current node. To move a VM to another node, use a host migration.
 - **Host migrations need shared storage.** Dashmox blocks host migrations if a selected VM has a disk or attached volume (ISO, cloud-init) on node-local storage, uses a physical host device, is locked, if shared storage is unavailable or unhealthy on a source or target node, or if a source or target node is offline. Dashmox does not copy node-local disks. Use Proxmox directly if you need a migration with local disks.
 - **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state and start storage moves or host migrations in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
-- **Demo resets.** Demo runs live in memory and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever.
-- **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups (including filter rules) are stored in `localStorage` per browser and per mode. Filter groups recalculate from cluster data, but the rules themselves stay in that browser.
+- **Demo resets.** Demo runs and node acknowledgements live in memory, and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever. Live node acknowledgements are saved to `DATA_DIR/settings.json`.
+- **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups (including filter rules) are stored in `localStorage` per browser and per mode. Filter groups recalculate from cluster data, but the rules themselves stay in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
 - **Single process, no queue.** One server process runs migrations sequentially. There is no locking across multiple container replicas.
 - **Test live mode carefully.** Validate permissions and behavior on a non-production cluster or test VMs before using it on production workloads.
 
@@ -167,6 +177,8 @@ All API routes except `GET /api/health`, `POST /api/auth/login`, and `POST /api/
 | `POST` | `/api/auth/login` | Sign in with `{ "password": "..." }`. Sets the session cookie. |
 | `POST` | `/api/auth/logout` | End the current session and clear the cookie. |
 | `GET` | `/api/overview` | Cluster, node, VM, and storage summary. |
+| `GET` | `/api/settings` | Dashboard settings, including acknowledged offline nodes. |
+| `PUT` | `/api/settings` | Replace settings with `{ "acknowledgedOfflineNodes": ["pve-03"] }`. |
 | `POST` | `/api/migrations/plan` | Build a side-effect-free storage move plan from fresh facts. |
 | `GET` | `/api/migrations` | List runs (storage moves and host migrations). |
 | `POST` | `/api/migrations` | Re-plan, then start a storage move. Returns `409` with the plan if blocked. |

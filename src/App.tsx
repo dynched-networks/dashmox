@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, LoaderCircle, RefreshCw } from 'lucide-react';
+import {
+  normalizeAppSettings,
+  normalizeAppSettingsRecord,
+  withNodeAcknowledged,
+  type AppSettings,
+  type AppSettingsRecord,
+} from '../shared/settings';
 import type { MigrationKind, MigrationRun, Overview } from '../shared/types';
 import { ApiRequestError, api, setUnauthorizedHandler } from './api';
 import { CustomizePanel } from './components/CustomizePanel';
 import { LogoMark } from './components/Logo';
 import { MigrationWizard } from './components/MigrationWizard';
+import { SettingsPanel } from './components/SettingsPanel';
 import { Sidebar } from './components/Sidebar';
 import { Toasts, type ToastItem, type ToastKind } from './components/Toasts';
 import { Topbar } from './components/Topbar';
@@ -89,6 +97,9 @@ export default function App() {
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<AppSettingsRecord>(() => normalizeAppSettingsRecord(null));
+  const [settingsSaving, setSettingsSaving] = useState(false);
   const [wizardSeed, setWizardSeed] = useState<WizardSeed | null>(null);
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -99,7 +110,13 @@ export default function App() {
   const runsInFlight = useRef(false);
   const previousActiveRuns = useRef(false);
   const groupsModeRef = useRef<Overview['mode'] | null>(null);
+  const settingsRef = useRef<AppSettingsRecord>(settings);
+  const settingsSavingRef = useRef(false);
+  const settingsInFlight = useRef(false);
+  // Bumped when a save starts or the session changes, so older settings polls are ignored.
+  const settingsEpoch = useRef(0);
   const toastCounter = useRef(0);
+  settingsRef.current = settings;
 
   useEffect(() => {
     applyPrefs(prefs);
@@ -144,6 +161,12 @@ export default function App() {
     setRefreshError(null);
     setRefreshing(false);
     setCustomizeOpen(false);
+    setSettingsOpen(false);
+    setSettings(normalizeAppSettingsRecord(null));
+    setSettingsSaving(false);
+    settingsSavingRef.current = false;
+    settingsInFlight.current = false;
+    settingsEpoch.current += 1;
     setWizardSeed(null);
     setFocusRunId(null);
     setToasts([]);
@@ -160,6 +183,22 @@ export default function App() {
       try {
         const data = await api.getOverview();
         if (epoch !== authEpoch.current) return;
+        if (bootCheck) {
+          // Read node acknowledgements before the overview appears so an acknowledged
+          // offline node does not flash an alarm on the first render.
+          try {
+            const loadedSettings = await api.getSettings();
+            if (epoch !== authEpoch.current) return;
+            setSettings(normalizeAppSettingsRecord(loadedSettings));
+          } catch (error) {
+            if (epoch !== authEpoch.current) return;
+            if (error instanceof ApiRequestError && error.status === 401) {
+              showLogin(null);
+              return;
+            }
+            // Cluster data still works with no acknowledgements if settings cannot be read.
+          }
+        }
         overviewRef.current = data;
         setOverview(data);
         setBootError(null);
@@ -199,6 +238,22 @@ export default function App() {
     }
   }, []);
 
+  const refreshSettings = useCallback(async (): Promise<void> => {
+    if (settingsInFlight.current || settingsSavingRef.current) return;
+    const epoch = settingsEpoch.current;
+    settingsInFlight.current = true;
+    try {
+      const data = await api.getSettings();
+      // Ignore a slow poll when a save started after it, so older data cannot undo a newer change.
+      if (settingsSavingRef.current || epoch !== settingsEpoch.current) return;
+      setSettings(normalizeAppSettingsRecord(data));
+    } catch {
+      // Node settings are not cluster data. Keep the current values; the next refresh retries.
+    } finally {
+      settingsInFlight.current = false;
+    }
+  }, []);
+
   // Check the session once at startup.
   useEffect(() => {
     void refreshOverview(false, true);
@@ -208,18 +263,25 @@ export default function App() {
   useEffect(() => {
     if (auth !== 'in') return;
     void refreshRuns();
+    void refreshSettings();
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') void refreshOverview(true);
+      if (document.visibilityState === 'visible') {
+        void refreshOverview(true);
+        void refreshSettings();
+      }
     }, 15_000);
     const onVisibility = (): void => {
-      if (document.visibilityState === 'visible') void refreshOverview(true);
+      if (document.visibilityState === 'visible') {
+        void refreshOverview(true);
+        void refreshSettings();
+      }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [auth, refreshOverview, refreshRuns]);
+  }, [auth, refreshOverview, refreshRuns, refreshSettings]);
 
   // Any protected request that gets HTTP 401 sends the user back to the login page.
   useEffect(() => {
@@ -259,6 +321,52 @@ export default function App() {
     setGroups(next);
     if (overviewRef.current) saveGroups(overviewRef.current.mode, next);
   }, []);
+
+  const saveSettings = useCallback(
+    async (next: AppSettings): Promise<void> => {
+      if (settingsSavingRef.current) return;
+      const previous = settingsRef.current;
+      const optimistic = normalizeAppSettings(next);
+      const baseRevision = previous.revision;
+      settingsEpoch.current += 1;
+      setSettings({ ...optimistic, revision: baseRevision });
+      settingsSavingRef.current = true;
+      setSettingsSaving(true);
+      try {
+        const saved = await api.updateSettings(optimistic, baseRevision);
+        setSettings(normalizeAppSettingsRecord(saved));
+      } catch (error) {
+        if (error instanceof ApiRequestError && error.status === 401) return;
+        setSettings(previous);
+        if (error instanceof ApiRequestError && error.status === 409) {
+          notify(
+            'error',
+            'Node settings changed in another browser',
+            'Dashmox loaded the latest settings. Try your change again.',
+          );
+          // Let the saving flag clear first, then fetch the newest list.
+          window.setTimeout(() => {
+            settingsInFlight.current = false;
+            void refreshSettings();
+          }, 0);
+        } else {
+          notify('error', 'Could not save node settings', error instanceof Error ? error.message : 'Try again.');
+        }
+      } finally {
+        settingsSavingRef.current = false;
+        setSettingsSaving(false);
+      }
+    },
+    [notify, refreshSettings],
+  );
+
+  const setNodeAcknowledged = useCallback(
+    (node: string, acknowledged: boolean): void => {
+      if (settingsSavingRef.current) return;
+      void saveSettings(withNodeAcknowledged(settingsRef.current, node, acknowledged));
+    },
+    [saveSettings],
+  );
 
   const openWizard = useCallback((vmIds: number[] = [], kind: MigrationKind = 'storage'): void => {
     setWizardSeed({ vmIds, kind, nonce: Date.now() });
@@ -322,15 +430,17 @@ export default function App() {
       />
     );
   }
-  if (!overview) return <BootScreen />;
+  if (auth !== 'in' || !overview) return <BootScreen />;
 
   return (
     <div className="app-shell">
       <Sidebar
         view={view}
         overview={overview}
+        settings={settings}
         activeRuns={runs.filter((run) => run.status === 'queued' || run.status === 'running').length}
         onNavigate={navigate}
+        onOpenSettings={() => setSettingsOpen(true)}
         onOpenCustomize={() => setCustomizeOpen(true)}
       />
 
@@ -340,7 +450,11 @@ export default function App() {
           overview={overview}
           syncedAt={overview.generatedAt}
           refreshing={refreshing}
-          onRefresh={() => void refreshOverview()}
+          onRefresh={() => {
+            void refreshOverview();
+            void refreshSettings();
+          }}
+          onOpenSettings={() => setSettingsOpen(true)}
           onOpenCustomize={() => setCustomizeOpen(true)}
           onOpenWizard={() => openWizard([])}
           onSignOut={handleSignOut}
@@ -365,6 +479,9 @@ export default function App() {
               overview={overview}
               groups={groups}
               runs={runs}
+              settings={settings}
+              settingsSaving={settingsSaving}
+              onSetNodeAcknowledged={setNodeAcknowledged}
               onNavigate={navigate}
               onOpenWizard={() => openWizard([])}
               onMoveVmIds={(vmIds) => openWizard(vmIds, 'storage')}
@@ -401,6 +518,16 @@ export default function App() {
         onChange={setPrefs}
         onReset={() => setPrefs({ ...DEFAULT_PREFS })}
         onClose={() => setCustomizeOpen(false)}
+      />
+
+      <SettingsPanel
+        open={settingsOpen}
+        settings={settings}
+        nodes={overview.nodes}
+        saving={settingsSaving}
+        demo={overview.mode === 'demo'}
+        onSetAcknowledged={setNodeAcknowledged}
+        onClose={() => setSettingsOpen(false)}
       />
 
       {wizardSeed && (

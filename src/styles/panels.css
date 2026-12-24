@@ -291,6 +291,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-left: auto;
 }
 .panel-foot__note {
   color: var(--faint);
@@ -573,6 +574,58 @@
 .switch.is-on span {
   transform: translateX(17px);
   background: var(--accent-ink);
+}
+.switch:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* ---------- Node settings drawer ---------- */
+.node-settings__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.node-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.node-setting.is-acked {
+  border-color: color-mix(in srgb, var(--ok) 26%, var(--border));
+  background: color-mix(in srgb, var(--surface-2) 88%, var(--ok) 12%);
+}
+.node-setting__id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.node-setting__id > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.node-setting__id strong {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.node-setting__id span {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+.node-setting .switch {
+  margin-left: auto;
 }
 
 @keyframes dm-drawer-in {

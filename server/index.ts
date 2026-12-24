@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import { validateAppSettingsInput } from '../shared/settings.js';
 import type { HostMigrationJob, HostMigrationRun, MigrationJob, MigrationRun } from '../shared/types.js';
 import {
   AuthManager,
@@ -26,6 +27,7 @@ import {
 import { ProxmoxClient } from './proxmox-client.js';
 import { ProxmoxEngine } from './proxmox.js';
 import { MigrationRunner } from './runner.js';
+import { SettingsConflictError, SettingsStore } from './settings.js';
 import { RunStore } from './store.js';
 
 let config: AppConfig;
@@ -47,6 +49,9 @@ const loginThrottle = new LoginThrottle();
 const engine = createEngine(config);
 const store = new RunStore(
   config.mode === 'live' ? path.join(config.dataDir, 'dashmox.json') : null,
+);
+const settingsStore = new SettingsStore(
+  config.mode === 'live' ? path.join(config.dataDir, 'settings.json') : null,
 );
 const runner = new MigrationRunner(engine, store);
 
@@ -124,6 +129,23 @@ app.use('/api', jsonBody);
 
 app.get('/api/overview', async (_req, res) => {
   res.json(await engine.getOverview());
+});
+
+app.get('/api/settings', (_req, res) => {
+  res.json(settingsStore.get());
+});
+
+app.put('/api/settings', (req, res) => {
+  const result = validateAppSettingsInput(req.body);
+  if ('error' in result) throw new ApiError(400, result.error);
+  try {
+    res.json(settingsStore.replace(result.settings, result.revision));
+  } catch (error) {
+    if (error instanceof SettingsConflictError) {
+      throw new ApiError(409, 'Node settings changed in another browser. Reload the settings and try again.');
+    }
+    throw new ApiError(500, 'Dashmox could not save node settings. Check that the data folder is writable.');
+  }
 });
 
 app.post('/api/migrations/plan', async (req, res) => {

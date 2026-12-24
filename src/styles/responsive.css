@@ -144,6 +144,9 @@
   .overlay {
     padding: 12px;
   }
+  .overlay--drawer {
+    padding: 0;
+  }
   .modal-surface.wizard {
     height: calc(100vh - 24px);
     height: calc(100dvh - 24px);
@@ -590,6 +593,23 @@
 }
 
 @media (max-width: 400px) {
+  .topbar__actions {
+    gap: 5px;
+  }
+  .topbar__actions .icon-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+  }
+  .topbar__cta {
+    min-width: 0;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .topbar__cta svg {
+    display: none;
+  }
   .choice-row {
     grid-template-columns: 1fr;
   }

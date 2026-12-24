@@ -46,6 +46,22 @@
 .hero--warn .hero__orb {
   background: radial-gradient(circle, color-mix(in srgb, var(--warn) 20%, transparent), transparent 65%);
 }
+.chip--planned {
+  border-color: color-mix(in srgb, var(--ok) 28%, transparent);
+  background: var(--ok-soft);
+  color: var(--text-2);
+}
+.chip--planned svg {
+  color: var(--ok);
+}
+.chip--alert {
+  border-color: color-mix(in srgb, var(--danger) 30%, transparent);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.chip--alert svg {
+  color: var(--danger);
+}
 .hero__copy {
   position: relative;
   z-index: 2;
@@ -227,6 +243,10 @@
 .node-led--more {
   color: var(--muted);
 }
+.node-led.is-acked {
+  border-style: dashed;
+  color: var(--muted);
+}
 .led {
   display: inline-block;
   width: 7px;
@@ -241,6 +261,10 @@
 .led.is-off {
   background: var(--danger);
   box-shadow: 0 0 0 3px var(--danger-soft);
+}
+.led.is-acked {
+  background: var(--muted);
+  box-shadow: 0 0 0 3px var(--surface-3);
 }
 
 .compute-body {
@@ -304,6 +328,56 @@
 }
 .node-row.is-offline {
   opacity: 0.62;
+}
+.node-row.is-acked .node-row__metric,
+.node-row.is-acked .node-row__guests {
+  opacity: 0.62;
+}
+.node-row__state {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+.node-ack-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border-radius: 99px;
+  border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent);
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-style: normal;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  line-height: 1.35;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.node-ack-tag svg {
+  flex: none;
+}
+.node-ack-action {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.node-ack-action:hover {
+  color: var(--text);
+}
+.node-ack-action:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .node-row__id {
   display: flex;

@@ -1,4 +1,4 @@
-import { ArrowLeftRight, LogOut, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { ArrowLeftRight, LogOut, RefreshCw, Settings, SlidersHorizontal } from 'lucide-react';
 import type { Overview } from '../../shared/types';
 import { formatClock, formatDateTime } from '../lib/format';
 import { VIEW_TITLES, type View } from '../lib/nav';
@@ -9,6 +9,7 @@ interface TopbarProps {
   syncedAt: string;
   refreshing: boolean;
   onRefresh: () => void;
+  onOpenSettings: () => void;
   onOpenCustomize: () => void;
   onOpenWizard: () => void;
   onSignOut: () => void;
@@ -20,6 +21,7 @@ export function Topbar({
   syncedAt,
   refreshing,
   onRefresh,
+  onOpenSettings,
   onOpenCustomize,
   onOpenWizard,
   onSignOut,
@@ -49,6 +51,15 @@ export function Topbar({
           title="Refresh cluster data"
         >
           <RefreshCw size={17} className={refreshing ? 'spin' : ''} />
+        </button>
+        <button
+          type="button"
+          className="icon-btn topbar__settings"
+          onClick={onOpenSettings}
+          aria-label="Node settings"
+          title="Node settings"
+        >
+          <Settings size={17} />
         </button>
         <button
           type="button"

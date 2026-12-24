@@ -153,6 +153,13 @@
 .cluster-chip--demo::before {
   background: var(--warn);
 }
+.cluster-chip--warn::before {
+  background: var(--warn);
+}
+.cluster-chip--warn .cluster-chip__led {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px var(--warn-soft);
+}
 .cluster-chip__eyebrow {
   display: flex;
   align-items: center;

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import type { MigrationRun, Overview, VmInfo } from '../../shared/types';
 import { formatBytes, formatPercent, formatRelative, formatUptime, pluralize, storageTypeLabel } from '../lib/format';
-import type { VmGroup } from '../lib/groups';
+import { resolveGroupMembers, type VmGroup } from '../lib/groups';
 import type { View } from '../lib/nav';
 import { Meter, RingGauge, usageTone } from '../components/Meter';
 import { StatusPill } from '../components/Status';
@@ -94,11 +94,9 @@ export function OverviewPage({
   const groupsWithMembers: GroupWithMembers[] = groups
     .map((group) => ({
       ...group,
-      members: group.vmIds
-        .map((id) => overview.vms.find((vm) => vm.vmid === id))
-        .filter((vm): vm is VmInfo => Boolean(vm && vm.type === 'qemu' && !vm.template)),
+      members: resolveGroupMembers(group, overview.vms, overview.storages),
     }))
-    .filter((group) => group.members.length > 0);
+    .filter((group) => group.members.length > 0 || group.filter !== null);
   const recentRuns = runs.slice(0, 3);
 
   return (
@@ -346,7 +344,10 @@ export function OverviewPage({
                 >
                   <span className="group-row__mark" />
                   <div className="group-row__copy">
-                    <strong>{group.name}</strong>
+                    <strong>
+                      {group.name}
+                      {group.filter && <em className="group-row__smart">Filter</em>}
+                    </strong>
                     <span>
                       {pluralize(group.members.length, 'VM')} ·{' '}
                       {group.members.reduce((sum, vm) => sum + vm.maxcpu, 0)} vCPU ·{' '}
@@ -357,6 +358,8 @@ export function OverviewPage({
                     type="button"
                     className="btn btn--tiny btn--soft"
                     onClick={() => onMoveVmIds(group.members.map((vm) => vm.vmid))}
+                    disabled={group.members.length === 0}
+                    title={group.members.length === 0 ? 'No VMs match this filter right now.' : undefined}
                   >
                     Move
                     <ArrowRight size={13} />

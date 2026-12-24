@@ -16,6 +16,7 @@ import type {
 } from '../shared/types.js';
 import type { JobHooks, JobResult, StorageEngine } from './engine.js';
 import { cancelledError } from './errors.js';
+import { storagesForVm } from './planner.js';
 import { aggregateStorages, toNodeStatus, type RawStorageEntry } from './storage.js';
 import { clamp, formatBytes } from './util.js';
 
@@ -513,6 +514,7 @@ export class DemoEngine implements StorageEngine {
           fact.type === 'qemu'
             ? fact.disks.reduce((sum, disk) => sum + disk.sizeBytes, 0)
             : (vm.lxcMaxDisk ?? 0);
+        const inspectable = fact.type === 'qemu' && !fact.template;
         return {
           vmid: fact.vmid,
           name: fact.name,
@@ -529,6 +531,8 @@ export class DemoEngine implements StorageEngine {
           tags: [...vm.tags],
           pool: vm.pool,
           template: fact.template,
+          storages: inspectable ? storagesForVm(fact) : [],
+          storagesKnown: inspectable,
         };
       })
       .sort((a, b) => a.vmid - b.vmid);

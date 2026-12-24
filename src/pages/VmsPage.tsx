@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowLeftRight,
+  Filter,
   Layers,
   Pencil,
   Plus,
@@ -9,8 +10,9 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Overview, VmInfo } from '../../shared/types';
+import { describeGroupFilter } from '../../shared/groupFilter';
 import { formatBytes, formatUptime, pluralize } from '../lib/format';
-import { newGroupId, type VmGroup } from '../lib/groups';
+import { newGroupId, resolveGroupMembers, type VmGroup } from '../lib/groups';
 import type { ToastKind } from '../components/Toasts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { GroupEditor, type GroupDraft } from '../components/GroupEditor';
@@ -99,9 +101,10 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
   };
 
   const groupMembers = (group: VmGroup): VmInfo[] =>
-    group.vmIds
-      .map((id) => overview.vms.find((vm) => vm.vmid === id))
-      .filter((vm): vm is VmInfo => Boolean(vm && isMovable(vm)));
+    resolveGroupMembers(group, overview.vms, overview.storages);
+  const groupMemberIds = new Map(
+    groups.map((group) => [group.id, new Set(groupMembers(group).map((vm) => vm.vmid))] as const),
+  );
 
   const openNewGroup = (): void => {
     setEditingGroup(null);
@@ -120,20 +123,18 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
 
   const handleSaveGroup = (draft: GroupDraft): void => {
     const now = new Date().toISOString();
-    if (editingGroup) {
-      onGroupsChange(
-        groups.map((group) =>
-          group.id === editingGroup.id ? { ...group, ...draft, updatedAt: now } : group,
-        ),
-      );
-      notify('success', 'Group updated', `${draft.name} · ${pluralize(draft.vmIds.length, 'VM')}`);
-    } else {
-      onGroupsChange([
-        ...groups,
-        { id: newGroupId(), ...draft, createdAt: now, updatedAt: now },
-      ]);
-      notify('success', 'Group created', `${draft.name} · ${pluralize(draft.vmIds.length, 'VM')}`);
-    }
+    const saved: VmGroup = editingGroup
+      ? { ...editingGroup, ...draft, updatedAt: now }
+      : { id: newGroupId(), ...draft, createdAt: now, updatedAt: now };
+    onGroupsChange(
+      editingGroup ? groups.map((group) => (group.id === editingGroup.id ? saved : group)) : [...groups, saved],
+    );
+    const count = resolveGroupMembers(saved, overview.vms, overview.storages).length;
+    notify(
+      'success',
+      editingGroup ? 'Group updated' : 'Group created',
+      `${draft.name} · ${pluralize(count, 'VM')}${saved.filter ? ' matched' : ''}`,
+    );
     closeEditor();
   };
 
@@ -210,6 +211,7 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
           <div className="group-cards">
             {groups.map((group) => {
               const members = groupMembers(group);
+              const filterSummary = group.filter ? describeGroupFilter(group.filter) : [];
               const vcpu = members.reduce((sum, vm) => sum + vm.maxcpu, 0);
               const mem = members.reduce((sum, vm) => sum + vm.maxmem, 0);
               return (
@@ -222,11 +224,18 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
                     <span className="group-card__label">
                       <i />
                       Workload group
+                      {group.filter && <em className="group-card__smart">Filter</em>}
                     </span>
                     <span className="group-card__count">{pluralize(members.length, 'VM')}</span>
                   </div>
                   <h3>{group.name}</h3>
                   <p className="group-card__desc">{group.description || 'Saved workload group.'}</p>
+                  {filterSummary.length > 0 && (
+                    <p className="group-card__filter" title={filterSummary.join(' · ')}>
+                      <Filter size={11} />
+                      <span>{filterSummary.join(' · ')}</span>
+                    </p>
+                  )}
                   <div className="group-card__meta">
                     <span>
                       <b>{vcpu}</b> vCPU
@@ -236,7 +245,9 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
                     </span>
                   </div>
                   {members.length === 0 && (
-                    <p className="group-card__stale">None of these VMs are in the current cluster.</p>
+                    <p className="group-card__stale">
+                      {group.filter ? 'No VMs match this filter right now.' : 'None of these VMs are in the current cluster.'}
+                    </p>
                   )}
                   <div className="group-card__actions">
                     <div className="group-card__buttons">
@@ -415,7 +426,7 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
                 filtered.map((vm) => {
                   const movable = isMovable(vm);
                   const checked = selected.has(vm.vmid);
-                  const memberGroups = groups.filter((group) => group.vmIds.includes(vm.vmid));
+                  const memberGroups = groups.filter((group) => groupMemberIds.get(group.id)?.has(vm.vmid));
                   const memFraction = vm.maxmem > 0 ? vm.mem / vm.maxmem : 0;
                   const prefix = vm.type === 'lxc' ? 'CT' : 'VM';
                   return (
@@ -532,6 +543,8 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
         open={editorOpen}
         group={editingGroup}
         vms={overview.vms}
+        storages={overview.storages}
+        nodes={nodeNames}
         onClose={closeEditor}
         onSave={handleSaveGroup}
         onRequestDelete={requestDeleteFromEditor}

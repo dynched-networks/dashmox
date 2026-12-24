@@ -225,6 +225,22 @@ export function parseQemuDisks(config: Record<string, unknown>): VmDiskFact[] {
 }
 
 /**
+ * Storage IDs that hold a VM's disks (including unused disks) and attached media.
+ * Host devices are skipped because they are not backed by cluster storage.
+ */
+export function storagesForVm(fact: {
+  disks: Array<{ sourceStorage: string }>;
+  media?: Array<{ storage: string | null }>;
+}): string[] {
+  const names = new Set<string>();
+  for (const disk of fact.disks) names.add(disk.sourceStorage);
+  for (const item of fact.media ?? []) {
+    if (item.storage) names.add(item.storage);
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+/**
  * Extract attached cdrom, ISO, cloud-init and host-device volumes.
  * Normal disks are returned by parseQemuDisks. Proxmox refuses host migrations
  * when these volumes are not on shared storage or are bound to the host.

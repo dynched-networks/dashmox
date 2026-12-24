@@ -7,10 +7,28 @@ Dashmox is an initial proof of concept. It runs as a single Docker container and
 ## What it does
 
 - **Cluster overview** — quorum, nodes, CPU, memory, storage totals, workload shortcuts, and recent moves.
-- **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core".
+- **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core", either by hand or with live filters such as "uses ceph-hdd" or "shared storage only".
 - **Storage** — per-datastore capacity, usage, content types, formats, and node availability.
 - **Storage moves** — a three-step wizard (Sources → Target → Review) that plans and runs all disk moves for a VM or group.
 - **Host migrations** — move several VMs to another node from the same wizard. Dashmox checks shared storage, node state, target storage access, and target memory before it allows a run.
+
+## Workload groups and filters
+
+A workload group is a saved shortcut for migrations. The group editor has two membership modes:
+
+- **Pick VMs** — choose an exact list of VMs. The group keeps the same VM IDs when the cluster changes.
+- **Use filters** — save rules. Dashmox recalculates the group from current cluster data, so VMs join or leave when their storage, node, state, tags, or pool changes. You can still run a storage move or host migration on the group at any time.
+
+Filter rules (every active rule must match):
+
+- **Storage in use** — pick one or more storage devices and match VMs that use *any of*, *all of*, or *none of* them. "In use" counts every storage device that holds the VM's disks (including unused disks), ISO images, cloud-init disks, or other attached storage volumes. Physical host devices are not storage pools.
+- **Storage sharing** — *Shared storage only* matches VMs whose storage devices are all marked shared (useful before a host migration). *Uses node-local storage* matches VMs with at least one node-local storage.
+- **Node** — VMs on any selected node.
+- **Power state** — running, stopped, or paused.
+- **Tags** — VMs with at least one selected tag.
+- **Pool** — VMs in any selected pool.
+
+Containers and templates are never included in workload groups; migrations support QEMU virtual machines only. If Dashmox cannot read a VM configuration, that VM does not match storage rules and shows "storage not read" in the editor. Filter groups refresh when the overview refreshes, when you press refresh, and after a migration finishes. In live mode Dashmox caches VM storage lists for up to 30 seconds to keep large clusters responsive; storage moves made in Dashmox refresh them at once, while changes made directly in Proxmox can take up to 30 seconds to show. Saved filter values that no longer exist in the cluster stay visible in the editor so you can remove them. The demo "Data services" group uses a Pool filter.
 
 ## Quick start (demo)
 
@@ -93,7 +111,7 @@ Set `PROXMOX_TOKEN_ID` to the full token ID (`user@realm!token-name`) and `PROXM
 
 ## How storage moves work
 
-1. **Sources** — pick one VM, several VMs, or a saved group. Groups are shortcuts stored in the browser; they do not change Proxmox.
+1. **Sources** — pick one VM, several VMs, or a saved group. Groups are shortcuts stored in the browser; filter groups recalculate their VMs from current cluster data. They do not change Proxmox.
 2. **Target** — choose a storage that accepts VM disks (`images`) and is enabled and active on every selected VM's node. Choose whether to delete source disks after each copy, pick a disk format (or Auto), and optionally set a bandwidth cap in MiB/s.
 3. **Review** — Dashmox reads fresh cluster facts and shows every disk, what will move, what will be skipped, and any blockers or warnings.
 
@@ -135,7 +153,7 @@ When you press start, the server rebuilds the plan again from fresh facts and re
 - **Host migrations need shared storage.** Dashmox blocks host migrations if a selected VM has a disk or attached volume (ISO, cloud-init) on node-local storage, uses a physical host device, is locked, if shared storage is unavailable or unhealthy on a source or target node, or if a source or target node is offline. Dashmox does not copy node-local disks. Use Proxmox directly if you need a migration with local disks.
 - **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state and start storage moves or host migrations in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
 - **Demo resets.** Demo runs live in memory and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever.
-- **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups are stored in `localStorage` per browser and per mode.
+- **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups (including filter rules) are stored in `localStorage` per browser and per mode. Filter groups recalculate from cluster data, but the rules themselves stay in that browser.
 - **Single process, no queue.** One server process runs migrations sequentially. There is no locking across multiple container replicas.
 - **Test live mode carefully.** Validate permissions and behavior on a non-production cluster or test VMs before using it on production workloads.
 

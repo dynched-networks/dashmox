@@ -38,6 +38,10 @@ export interface VmInfo {
   tags: string[];
   pool: string | null;
   template: boolean;
+  /** Storage IDs holding the VM's disks (including unused disks) and attached ISO, cloud-init, or volume media. */
+  storages: string[];
+  /** True when Dashmox read the guest configuration and storages is complete. */
+  storagesKnown: boolean;
 }
 
 export interface StorageNodeStatus {

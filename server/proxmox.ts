@@ -16,7 +16,7 @@ import type {
 } from '../shared/types.js';
 import type { JobHooks, JobResult, StorageEngine } from './engine.js';
 import { MoveError, cancelledError, errorMessage, isCancelledError } from './errors.js';
-import { parseQemuDisks, parseQemuMedia } from './planner.js';
+import { parseQemuDisks, parseQemuMedia, storagesForVm } from './planner.js';
 import type { ProxmoxClient } from './proxmox-client.js';
 import { aggregateStorages, parseStorageEntry, toNodeStatus, type RawStorageEntry } from './storage.js';
 import { asBool, asNumber, enc, sleep } from './util.js';
@@ -29,6 +29,20 @@ function obj(value: unknown): RawObj {
 
 function arr(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
+}
+
+/** Run async work for a list with a small concurrency cap so large clusters stay responsive. */
+async function mapWithLimit<T>(items: T[], limit: number, worker: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  const runners = Array.from({ length: Math.min(Math.max(1, limit), items.length) }, async () => {
+    while (true) {
+      const index = next;
+      next += 1;
+      if (index >= items.length) return;
+      await worker(items[index]!);
+    }
+  });
+  await Promise.all(runners);
 }
 
 function configFacts(
@@ -76,10 +90,79 @@ interface TaskOutcome {
   lateFinish: boolean;
 }
 
+interface VmStorageCacheEntry {
+  node: string;
+  expiresAt: number;
+  ok: boolean;
+  storages: string[];
+  warnedAt: number;
+}
+
+// Overview polling asks for every VM's storage devices. Cache the result briefly so
+// several dashboards and frequent polls do not read every config each time.
+const VM_STORAGE_CACHE_MS = 30_000;
+const VM_STORAGE_WARNING_MS = 5 * 60_000;
+
 export class ProxmoxEngine implements StorageEngine {
   readonly mode = 'live' as const;
+  private readonly vmStorageCache = new Map<number, VmStorageCacheEntry>();
+  private readonly vmStorageInflight = new Map<
+    number,
+    { node: string; promise: Promise<{ ok: boolean; storages: string[] }> }
+  >();
 
   constructor(private readonly client: ProxmoxClient) {}
+
+  private async readVmStorages(vm: VmInfo): Promise<{ ok: boolean; storages: string[] }> {
+    const cached = this.vmStorageCache.get(vm.vmid);
+    if (cached && cached.node === vm.node && cached.expiresAt > Date.now()) {
+      return { ok: cached.ok, storages: [...cached.storages] };
+    }
+    const inFlight = this.vmStorageInflight.get(vm.vmid);
+    if (inFlight && inFlight.node === vm.node) return inFlight.promise;
+
+    const promise = (async (): Promise<{ ok: boolean; storages: string[] }> => {
+      try {
+        const config = obj(
+          await this.client.get<unknown>(`/nodes/${enc(vm.node)}/qemu/${vm.vmid}/config`, { current: 1 }),
+        );
+        const storages = storagesForVm({ disks: parseQemuDisks(config), media: parseQemuMedia(config) });
+        this.vmStorageCache.set(vm.vmid, {
+          node: vm.node,
+          expiresAt: Date.now() + VM_STORAGE_CACHE_MS,
+          ok: true,
+          storages,
+          warnedAt: 0,
+        });
+        return { ok: true, storages: [...storages] };
+      } catch (error) {
+        const message = errorMessage(error);
+        const previous = this.vmStorageCache.get(vm.vmid);
+        const recentlyWarned =
+          previous?.node === vm.node && !previous.ok && Date.now() - previous.warnedAt < VM_STORAGE_WARNING_MS;
+        this.vmStorageCache.set(vm.vmid, {
+          node: vm.node,
+          expiresAt: Date.now() + VM_STORAGE_CACHE_MS,
+          ok: false,
+          storages: [],
+          warnedAt: recentlyWarned && previous ? previous.warnedAt : Date.now(),
+        });
+        if (!recentlyWarned) {
+          console.warn(
+            `Dashmox could not read storage devices for VM ${vm.vmid} (${vm.name}) on node ${vm.node}: ${message}`,
+          );
+        }
+        return { ok: false, storages: [] };
+      }
+    })();
+
+    this.vmStorageInflight.set(vm.vmid, { node: vm.node, promise });
+    try {
+      return await promise;
+    } finally {
+      if (this.vmStorageInflight.get(vm.vmid)?.promise === promise) this.vmStorageInflight.delete(vm.vmid);
+    }
+  }
 
   async getOverview(): Promise<Overview> {
     const [resourcesRaw, clusterRaw, versionRaw] = await Promise.all([
@@ -122,6 +205,8 @@ export class ProxmoxEngine implements StorageEngine {
         tags: parseTags(resource.tags),
         pool: typeof resource.pool === 'string' && resource.pool ? resource.pool : null,
         template: asBool(resource.template),
+        storages: [],
+        storagesKnown: false,
       });
     }
     vms.sort((a, b) => a.vmid - b.vmid);
@@ -210,6 +295,22 @@ export class ProxmoxEngine implements StorageEngine {
       });
       if (failures === results.length) throw firstError;
     }
+
+    // Read guest configs so group filters and VM details know which storage devices each VM uses.
+    // VMs on a node whose storage list failed stay unknown: storage sharing cannot be checked without it.
+    const storageReadyNodes = new Set(Object.keys(entriesByNode));
+    const configTargets = vms.filter(
+      (vm) =>
+        vm.type === 'qemu' &&
+        !vm.template &&
+        vm.node !== '' &&
+        storageReadyNodes.has(vm.node),
+    );
+    await mapWithLimit(configTargets, 8, async (vm) => {
+      const storageInfo = await this.readVmStorages(vm);
+      vm.storages = storageInfo.ok ? storageInfo.storages : [];
+      vm.storagesKnown = storageInfo.ok;
+    });
 
     return {
       mode: 'live',
@@ -467,6 +568,8 @@ export class ProxmoxEngine implements StorageEngine {
     const sourceNote = (): string =>
       request.deleteSource ? 'Source volume removed.' : 'Source kept as an unused disk.';
     const outcome = await this.waitForTask(job.node, upid, signal);
+    // The task finished or stopped, so the VM config may have changed. Refresh its storage list next time.
+    this.vmStorageCache.delete(job.vmid);
     return this.settleTask(job.node, upid, outcome, {
       ok: (lateFinish) =>
         lateFinish

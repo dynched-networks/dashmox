@@ -38,7 +38,7 @@ import {
   pluralize,
   storageTypeLabel,
 } from '../lib/format';
-import type { VmGroup } from '../lib/groups';
+import { resolveGroupMembers, type VmGroup } from '../lib/groups';
 import { Meter, usageTone } from './Meter';
 import { Modal } from './Modal';
 import { StatusPill } from './Status';
@@ -254,9 +254,7 @@ export function MigrationWizard({
   const groupOptions = groups
     .map((group) => ({
       group,
-      vms: group.vmIds
-        .map((id) => selectable.find((vm) => vm.vmid === id))
-        .filter((vm): vm is VmInfo => Boolean(vm)),
+      vms: resolveGroupMembers(group, overview.vms, overview.storages),
     }))
     .filter((item) => item.vms.length > 0);
 

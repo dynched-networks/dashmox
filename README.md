@@ -39,15 +39,15 @@ Open http://localhost:34501. The app listens on port 8080 inside the container, 
 Or use Docker Compose:
 
 ```bash
-cp .env.example .env   # optional: edit for live mode
+cp .env.example .env   # optional: edit the host port and live mode
 docker compose up --build -d
 ```
 
-Open http://localhost:34501. To use a different host port, change the left side of the port mapping (`34501` in `docker-compose.yml`, or the `-p` value in `docker run`).
+Open http://localhost:34501. To change the Docker host port for Compose, set `DASHMOX_HOST_PORT` in `.env` and run `docker compose up -d` again. You do not need to edit `docker-compose.yml`. The app still listens on port 8080 inside the container. For `docker run`, change the left side of the `-p` value instead.
 
 ## Connect a live Proxmox cluster
 
-Set these environment variables (for example in `.env`, or pass them with `docker run -e`):
+Set these environment variables in `.env`. For `docker run`, pass the container variables with `-e`. `DASHMOX_HOST_PORT` is read only by Docker Compose from `.env`.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
@@ -58,8 +58,9 @@ Set these environment variables (for example in `.env`, or pass them with `docke
 | `PROXMOX_USER` | — | Alternative to a token: username such as `dashmox@pve`. Use a dedicated account without 2FA. |
 | `PROXMOX_PASSWORD` | — | Password for `PROXMOX_USER`. |
 | `PROXMOX_VERIFY_TLS` | `false` | Set to `true` if Proxmox has a trusted certificate. The default accepts the self-signed certificate created by Proxmox. |
-| `PORT` | `8080` in Docker, `8787` locally | Port the app listens on inside the container or on the local machine. The Docker examples publish container port `8080` on host port `34501`. |
+| `PORT` | `8080` in Docker, `8787` locally | Port the app listens on inside the container or on the local machine. The Docker examples publish container port `8080` on host port `34501` by default. |
 | `DATA_DIR` | `./data` locally, `/data` in Docker | Where live run history is stored. |
+| `DASHMOX_HOST_PORT` | `34501` | Docker Compose only. Host port for the UI and API. Compose reads it from `.env` and maps it to container port `8080`. |
 
 ### Create a Proxmox API token and role
 

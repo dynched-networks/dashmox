@@ -16,12 +16,15 @@ export function Sidebar({ view, overview, activeRuns, onNavigate, onOpenCustomiz
   return (
     <aside className="sidebar">
       <button type="button" className="brand" onClick={() => onNavigate('overview')} aria-label="Dashmox overview">
-        <LogoMark size={38} />
+        <LogoMark size={42} />
         <span className="brand__text">
           <span className="brand__name">
             dashmox<span>.</span>
           </span>
-          <span className="brand__sub">PVE cockpit</span>
+          <span className="brand__sub brand__sub--cobrand">
+            <span>Dynched Networks</span>
+            <span>× Proxmox VE</span>
+          </span>
         </span>
       </button>
 

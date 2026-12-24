@@ -26,10 +26,15 @@ function BootScreen() {
     <div className="boot-screen">
       <div className="boot-card">
         <div className="boot-mark">
-          <LogoMark size={52} />
+          <LogoMark size={68} />
         </div>
         <span className="brand__name boot-name">
           dashmox<span>.</span>
+        </span>
+        <span className="boot-cobrand">
+          <span>Dynched Networks</span>
+          <span className="boot-cobrand__x">×</span>
+          <span>Proxmox VE</span>
         </span>
         <p>Reading cluster state…</p>
         <div className="boot-bars" aria-hidden="true">
@@ -52,7 +57,7 @@ function ErrorScreen({ message, onRetry }: ErrorScreenProps) {
     <div className="boot-screen">
       <div className="boot-card boot-card--error">
         <div className="boot-mark">
-          <LogoMark size={48} />
+          <LogoMark size={60} />
         </div>
         <span className="eyebrow">Connection problem</span>
         <h1>Could not load the cluster.</h1>

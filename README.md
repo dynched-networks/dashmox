@@ -135,3 +135,7 @@ docker-compose.yml
 ```
 
 Theme options include Night ops (dark) and Daylight (light), four signal accents plus a custom color, comfortable or compact density, and a blueprint grid toggle. Open **Customize** in the sidebar or the top bar to change them.
+
+## Trademarks
+
+Dashmox is an independent proof of concept by Dynched Networks. It is not affiliated with or endorsed by Proxmox Server Solutions GmbH. Proxmox is a registered trademark of Proxmox Server Solutions GmbH. The site mark pairs the Dynched Networks logo with the Proxmox X mark to identify the platform.

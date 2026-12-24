@@ -1,5 +1,10 @@
 import type {
   DiskFormat,
+  HostMigrationPlan,
+  HostMigrationRequest,
+  HostPlanDisk,
+  HostPlanFacts,
+  HostPlanVm,
   MigrationPlan,
   PlanDisk,
   PlanFacts,
@@ -7,6 +12,8 @@ import type {
   PlanVm,
   StorageNodeStatus,
   VmDiskFact,
+  VmMediaFact,
+  VmMediaKind,
 } from '../shared/types.js';
 import { ApiError } from './errors.js';
 import { formatBytes } from './util.js';
@@ -14,6 +21,7 @@ import { formatBytes } from './util.js';
 const ALLOWED_FORMATS: DiskFormat[] = ['auto', 'raw', 'qcow2', 'vmdk'];
 const ATTACHED_DISK_KEY = /^(?:ide|sata|scsi|virtio|efidisk|tpmstate)\d+$/;
 const UNUSED_DISK_KEY = /^unused\d+$/;
+const STORAGE_OR_NODE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const SIZE_UNITS: Record<string, number> = {
   '': 1,
   K: 1024,
@@ -23,17 +31,19 @@ const SIZE_UNITS: Record<string, number> = {
   P: 1024 ** 5,
 };
 
-export function normalizePlanRequest(input: unknown): PlanRequest {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new ApiError(400, 'Request body must be a JSON object.');
-  }
-  const raw = input as Record<string, unknown>;
+type StorageMediaKind = Exclude<VmMediaKind, 'host'>;
+const MEDIA_SPEC: Record<StorageMediaKind, { noun: string; article: string; content: string; contentLabel: string }> = {
+  iso: { noun: 'ISO image', article: 'an', content: 'iso', contentLabel: 'ISO images' },
+  cloudinit: { noun: 'cloud-init disk', article: 'a', content: 'images', contentLabel: 'VM disk images' },
+  volume: { noun: 'attached volume', article: 'an', content: 'images', contentLabel: 'VM disk images' },
+};
 
-  if (!Array.isArray(raw.vmIds)) {
+function normalizeVmIds(value: unknown): number[] {
+  if (!Array.isArray(value)) {
     throw new ApiError(400, 'vmIds must be an array of VM IDs.');
   }
   const vmIds: number[] = [];
-  for (const item of raw.vmIds) {
+  for (const item of value) {
     const vmid = typeof item === 'number' ? item : Number(item);
     if (!Number.isInteger(vmid) || vmid <= 0 || vmid > 999_999_999) {
       throw new ApiError(400, `Invalid VM ID "${String(item)}".`);
@@ -42,10 +52,32 @@ export function normalizePlanRequest(input: unknown): PlanRequest {
   }
   if (vmIds.length === 0) throw new ApiError(400, 'Select at least one VM.');
   if (vmIds.length > 200) throw new ApiError(400, 'A plan can include at most 200 VMs.');
+  return vmIds;
+}
+
+function normalizeBwlimit(value: unknown): number | null {
+  if (value === undefined || value === null || value === '') return null;
+  const number = Number(value);
+  if (!Number.isFinite(number) || number < 0) {
+    throw new ApiError(400, 'bwlimitMiB must be zero or a positive number.');
+  }
+  return number > 0 ? Math.round(number * 100) / 100 : null;
+}
+
+function requireObject(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new ApiError(400, 'Request body must be a JSON object.');
+  }
+  return input as Record<string, unknown>;
+}
+
+export function normalizePlanRequest(input: unknown): PlanRequest {
+  const raw = requireObject(input);
+  const vmIds = normalizeVmIds(raw.vmIds);
 
   const targetStorage = typeof raw.targetStorage === 'string' ? raw.targetStorage.trim() : '';
   if (!targetStorage) throw new ApiError(400, 'Choose a target storage.');
-  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(targetStorage)) {
+  if (!STORAGE_OR_NODE_NAME.test(targetStorage)) {
     throw new ApiError(400, 'The target storage name is not valid.');
   }
 
@@ -59,21 +91,29 @@ export function normalizePlanRequest(input: unknown): PlanRequest {
     throw new ApiError(400, 'deleteSource must be true or false.');
   }
 
-  let bwlimitMiB: number | null = null;
-  if (raw.bwlimitMiB !== undefined && raw.bwlimitMiB !== null && raw.bwlimitMiB !== '') {
-    const value = Number(raw.bwlimitMiB);
-    if (!Number.isFinite(value) || value < 0) {
-      throw new ApiError(400, 'bwlimitMiB must be zero or a positive number.');
-    }
-    if (value > 0) bwlimitMiB = Math.round(value * 100) / 100;
-  }
-
   return {
     vmIds,
     targetStorage,
     format: formatValue as DiskFormat,
     deleteSource,
-    bwlimitMiB,
+    bwlimitMiB: normalizeBwlimit(raw.bwlimitMiB),
+  };
+}
+
+export function normalizeHostMigrationRequest(input: unknown): HostMigrationRequest {
+  const raw = requireObject(input);
+  const vmIds = normalizeVmIds(raw.vmIds);
+
+  const targetNode = typeof raw.targetNode === 'string' ? raw.targetNode.trim() : '';
+  if (!targetNode) throw new ApiError(400, 'Choose a target node.');
+  if (!STORAGE_OR_NODE_NAME.test(targetNode)) {
+    throw new ApiError(400, 'The target node name is not valid.');
+  }
+
+  return {
+    vmIds,
+    targetNode,
+    bwlimitMiB: normalizeBwlimit(raw.bwlimitMiB),
   };
 }
 
@@ -88,6 +128,67 @@ export function parseSizeToBytes(text: string): number | null {
   return Math.round(value * factor);
 }
 
+interface ParsedConfigVolume {
+  key: string;
+  unused: boolean;
+  volid: string;
+  options: Record<string, string>;
+  sourceStorage: string | null;
+  volumePath: string;
+}
+
+function parseConfigVolumes(config: Record<string, unknown>): ParsedConfigVolume[] {
+  const volumes: ParsedConfigVolume[] = [];
+  for (const [key, rawValue] of Object.entries(config)) {
+    const attached = ATTACHED_DISK_KEY.test(key);
+    const unused = UNUSED_DISK_KEY.test(key);
+    if ((!attached && !unused) || typeof rawValue !== 'string') continue;
+
+    const value = rawValue.trim();
+    if (!value) continue;
+    const parts = value.split(',');
+    const volid = (parts[0] ?? '').trim();
+    if (!volid || volid === 'none') continue;
+
+    const options: Record<string, string> = {};
+    for (const part of parts.slice(1)) {
+      const eq = part.indexOf('=');
+      if (eq > 0) options[part.slice(0, eq).trim().toLowerCase()] = part.slice(eq + 1).trim();
+    }
+
+    const colon = volid.indexOf(':');
+    const storage = colon > 0 ? volid.slice(0, colon).trim() : '';
+    volumes.push({
+      key,
+      unused,
+      volid,
+      options,
+      sourceStorage: storage || null,
+      volumePath: colon > 0 ? volid.slice(colon + 1).trim().toLowerCase() : '',
+    });
+  }
+  return volumes;
+}
+
+function isHostDeviceVolume(volume: ParsedConfigVolume): boolean {
+  return (
+    Boolean(volume.options.file) ||
+    !volume.sourceStorage ||
+    volume.volid.startsWith('/') ||
+    volume.volid.toLowerCase().startsWith('file=')
+  );
+}
+
+function mediaKindOf(volume: ParsedConfigVolume): VmMediaKind | null {
+  if (isHostDeviceVolume(volume)) return 'host';
+  const isCdrom = volume.options.media?.toLowerCase() === 'cdrom';
+  const isIso = volume.volumePath.startsWith('iso/') || volume.volumePath.includes(':iso/');
+  const isCloudinit = volume.volumePath.includes('cloudinit');
+  if (isCloudinit) return 'cloudinit';
+  if (isIso) return 'iso';
+  return isCdrom ? 'volume' : null;
+}
+
 /**
  * Extract movable disk volumes from a QEMU VM config.
  * CD-ROMs, cloud-init drives and host passthrough entries are left alone.
@@ -96,46 +197,52 @@ export function parseQemuDisks(config: Record<string, unknown>): VmDiskFact[] {
   const disks: Array<VmDiskFact & { order: number }> = [];
   let order = 0;
 
-  for (const [key, rawValue] of Object.entries(config)) {
-    const attached = ATTACHED_DISK_KEY.test(key);
-    const unused = UNUSED_DISK_KEY.test(key);
-    if ((!attached && !unused) || typeof rawValue !== 'string') continue;
-
-    const value = rawValue.trim();
-    if (!value || value === 'none') continue;
-
-    const parts = value.split(',');
-    const volid = (parts[0] ?? '').trim();
-    const options: Record<string, string> = {};
-    for (const part of parts.slice(1)) {
-      const eq = part.indexOf('=');
-      if (eq > 0) options[part.slice(0, eq).trim().toLowerCase()] = part.slice(eq + 1).trim();
-    }
-
-    if (options.media?.toLowerCase() === 'cdrom') continue;
-    if (options.file) continue; // host block device passthrough
-
-    const colon = volid.indexOf(':');
-    if (colon <= 0) continue;
-    const sourceStorage = volid.slice(0, colon).trim();
-    if (!sourceStorage) continue;
-    const volumePath = volid.slice(colon + 1).trim().toLowerCase();
-
-    // ISO media and cloud-init snippets are not VM disks.
-    if (volumePath.startsWith('iso/') || volumePath.includes(':iso/')) continue;
-    if (volumePath.includes('cloudinit')) continue;
+  for (const volume of parseConfigVolumes(config)) {
+    if (volume.options.media?.toLowerCase() === 'cdrom') continue;
+    if (isHostDeviceVolume(volume)) continue;
+    if (!volume.sourceStorage) continue;
+    if (volume.volumePath.startsWith('iso/') || volume.volumePath.includes(':iso/')) continue;
+    if (volume.volumePath.includes('cloudinit')) continue;
 
     let sizeBytes = 0;
-    if (options.size) {
-      const parsed = parseSizeToBytes(options.size);
+    if (volume.options.size) {
+      const parsed = parseSizeToBytes(volume.options.size);
       if (parsed !== null) sizeBytes = parsed;
     }
 
-    disks.push({ key, sourceStorage, volid, sizeBytes, unused, order: order++ });
+    disks.push({
+      key: volume.key,
+      sourceStorage: volume.sourceStorage,
+      volid: volume.volid,
+      sizeBytes,
+      unused: volume.unused,
+      order: order++,
+    });
   }
 
   disks.sort((a, b) => Number(a.unused) - Number(b.unused) || a.order - b.order);
   return disks.map(({ order: _order, ...disk }) => disk);
+}
+
+/**
+ * Extract attached cdrom, ISO, cloud-init and host-device volumes.
+ * Normal disks are returned by parseQemuDisks. Proxmox refuses host migrations
+ * when these volumes are not on shared storage or are bound to the host.
+ */
+export function parseQemuMedia(config: Record<string, unknown>): VmMediaFact[] {
+  const media: VmMediaFact[] = [];
+  for (const volume of parseConfigVolumes(config)) {
+    if (volume.unused) continue;
+    const kind = mediaKindOf(volume);
+    if (!kind) continue;
+    media.push({
+      key: volume.key,
+      storage: kind === 'host' ? null : volume.sourceStorage,
+      volid: volume.volid,
+      kind,
+    });
+  }
+  return media;
 }
 
 function uniqueStrings(values: string[]): string[] {
@@ -144,6 +251,10 @@ function uniqueStrings(values: string[]): string[] {
 
 function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
   return count === 1 ? singular : pluralForm;
+}
+
+function isLiveStatus(status: string): boolean {
+  return status === 'running' || status === 'paused';
 }
 
 /**
@@ -380,6 +491,7 @@ export function buildPlan(facts: PlanFacts, request: PlanRequest): MigrationPlan
   const warnings = uniqueStrings([...globalWarnings, ...vms.flatMap((vm) => vm.warnings)]);
 
   return {
+    kind: 'storage',
     request,
     targetStorage: target,
     targetShared,
@@ -391,5 +503,336 @@ export function buildPlan(facts: PlanFacts, request: PlanRequest): MigrationPlan
     blockers,
     warnings,
     canStart: blockers.length === 0 && movableDisks > 0,
+  };
+}
+
+/**
+ * Build a host migration plan. A host migration moves VMs to another cluster
+ * node without copying disk data, so every disk must be on shared storage that
+ * the target node can use.
+ */
+export function buildHostMigrationPlan(facts: HostPlanFacts, request: HostMigrationRequest): HostMigrationPlan {
+  const targetName = request.targetNode;
+  const globalBlockers: string[] = [];
+  const globalWarnings: string[] = [];
+  const vms: HostPlanVm[] = [];
+  const vmMemory = new Map<number, number>();
+
+  const nodeByName = new Map(facts.nodes.map((item) => [item.node, item]));
+  const targetFact = nodeByName.get(targetName) ?? null;
+  const targetMissing = !targetFact || Boolean(targetFact.missing);
+  const targetOnline = Boolean(targetFact && !targetFact.missing && targetFact.status === 'online');
+
+  if (targetMissing) {
+    globalBlockers.push(`Target node "${targetName}" was not found in the cluster.`);
+  } else if (!targetOnline) {
+    globalBlockers.push(`Target node "${targetName}" is offline. Pick an online target node.`);
+  }
+
+  const targetEntries = facts.storagesByNode[targetName];
+
+  for (const vm of facts.vms) {
+    const planVm: HostPlanVm = {
+      vmid: vm.vmid,
+      name: vm.name,
+      node: vm.node,
+      status: vm.status,
+      type: vm.type,
+      template: vm.template,
+      action: 'blocked',
+      reason: null,
+      disks: [],
+      totalBytes: 0,
+      blockers: [],
+    };
+    const label = `VM ${vm.vmid} (${vm.name})`;
+
+    if (vm.missing) {
+      planVm.blockers.push(`VM ${vm.vmid} was not found in the cluster.`);
+      vms.push(planVm);
+      continue;
+    }
+
+    if (vm.readError) {
+      planVm.blockers.push(vm.readError);
+      vms.push(planVm);
+      continue;
+    }
+
+    if (vm.type === 'lxc') {
+      planVm.blockers.push(
+        `Guest ${vm.vmid} (${vm.name}) is an LXC container. Host migration in this release supports QEMU virtual machines only.`,
+      );
+      vms.push(planVm);
+      continue;
+    }
+
+    if (vm.template) {
+      planVm.blockers.push(`VM ${vm.vmid} (${vm.name}) is a template. Exclude templates from host migrations.`);
+      vms.push(planVm);
+      continue;
+    }
+
+    const alreadyThere = vm.node === targetName;
+    const sourceFact = nodeByName.get(vm.node) ?? null;
+    const sourceMissing = !sourceFact || Boolean(sourceFact.missing);
+    const sourceOnline = Boolean(sourceFact && !sourceFact.missing && sourceFact.status === 'online');
+    const sourceEntries = facts.storagesByNode[vm.node];
+    const sourceStorageError = facts.storageErrors?.[vm.node];
+    const sourceReadable = Boolean(sourceEntries) && !sourceStorageError;
+    const targetStorageError = facts.storageErrors?.[targetName];
+    const targetReadable = Boolean(targetEntries) && !targetStorageError;
+
+    planVm.disks = vm.disks.map<HostPlanDisk>((disk) => {
+      const sourceEntry = sourceEntries?.find((entry) => entry.storage === disk.sourceStorage) ?? null;
+      const shared = sourceOnline && sourceReadable ? (sourceEntry ? sourceEntry.shared : null) : null;
+      return {
+        key: disk.key,
+        sourceStorage: disk.sourceStorage,
+        sizeBytes: disk.sizeBytes,
+        unused: disk.unused,
+        shared,
+      };
+    });
+    planVm.totalBytes = vm.disks.reduce((sum, disk) => sum + disk.sizeBytes, 0);
+    vmMemory.set(vm.vmid, vm.maxmem);
+
+    const attachedMedia = vm.media ?? [];
+
+    if (alreadyThere) {
+      planVm.action = 'skip';
+      planVm.reason = 'Already on target node.';
+      vms.push(planVm);
+      continue;
+    }
+
+    if (vm.lock) {
+      planVm.blockers.push(
+        `${label} is locked by Proxmox (${vm.lock}). Wait for the lock to clear before migrating.`,
+      );
+      vms.push(planVm);
+      continue;
+    }
+
+    const hostDevices = attachedMedia.filter((item) => item.kind === 'host');
+    if (hostDevices.length > 0) {
+      planVm.blockers.push(
+        `${label} has a physical drive or host device attached (${hostDevices.map((item) => item.key).join(', ')}). Host migration cannot move local devices. Detach them first.`,
+      );
+    }
+
+    if (sourceMissing) {
+      planVm.blockers.push(`Source node "${vm.node}" was not found in the cluster.`);
+    } else if (!sourceOnline) {
+      planVm.blockers.push(`Source node "${vm.node}" is offline. Host migration needs both nodes online.`);
+    }
+
+    const addIssue = (map: Map<string, string[]>, storage: string, key: string): void => {
+      const list = map.get(storage);
+      if (list) list.push(key);
+      else map.set(storage, [key]);
+    };
+
+    const unknownOnSource = new Map<string, string[]>();
+    const localStorages = new Map<string, string[]>();
+    const disabledOnSource = new Map<string, string[]>();
+    const inactiveOnSource = new Map<string, string[]>();
+    const noImagesOnSource = new Map<string, string[]>();
+    const missingOnTarget = new Map<string, string[]>();
+    const notSharedOnTarget = new Map<string, string[]>();
+    const disabledOnTarget = new Map<string, string[]>();
+    const inactiveOnTarget = new Map<string, string[]>();
+    const noImagesOnTarget = new Map<string, string[]>();
+
+    if (sourceOnline) {
+      if (!sourceReadable) {
+        planVm.blockers.push(
+          `Could not read storage on source node ${vm.node}: ${sourceStorageError ?? 'no storage data'}. Shared-storage checks for this VM cannot run.`,
+        );
+      } else {
+        for (const disk of vm.disks) {
+          const sourceEntry = sourceEntries?.find((entry) => entry.storage === disk.sourceStorage);
+          if (!sourceEntry) addIssue(unknownOnSource, disk.sourceStorage, disk.key);
+          else if (!sourceEntry.shared) addIssue(localStorages, disk.sourceStorage, disk.key);
+          else if (!sourceEntry.enabled) addIssue(disabledOnSource, disk.sourceStorage, disk.key);
+          else if (!sourceEntry.active) addIssue(inactiveOnSource, disk.sourceStorage, disk.key);
+          else if (!sourceEntry.content.includes('images')) addIssue(noImagesOnSource, disk.sourceStorage, disk.key);
+        }
+        for (const item of attachedMedia) {
+          if (item.kind === 'host' || !item.storage) continue;
+          const storage = item.storage;
+          const spec = MEDIA_SPEC[item.kind];
+          const sourceEntry = sourceEntries?.find((entry) => entry.storage === storage);
+          if (!sourceEntry) {
+            planVm.blockers.push(
+              `${label} has ${spec.article} ${spec.noun} on storage "${storage}" (${item.key}), but node ${vm.node} did not report that storage. Dashmox cannot confirm that it is shared.`,
+            );
+          } else if (!sourceEntry.shared) {
+            planVm.blockers.push(
+              `${label} has ${spec.article} ${spec.noun} on node-local storage: ${storage} (${item.key}). Host migration needs every disk and attached volume on shared storage.`,
+            );
+          } else if (!sourceEntry.enabled) {
+            planVm.blockers.push(
+              `${label}: shared storage "${storage}" for ${spec.noun} ${item.key} is disabled on source node ${vm.node}.`,
+            );
+          } else if (!sourceEntry.active) {
+            planVm.blockers.push(
+              `${label}: shared storage "${storage}" for ${spec.noun} ${item.key} is not active on source node ${vm.node}.`,
+            );
+          } else if (!sourceEntry.content.includes(spec.content)) {
+            planVm.blockers.push(
+              `${label}: shared storage "${storage}" for ${spec.noun} ${item.key} does not provide ${spec.contentLabel} on source node ${vm.node}.`,
+            );
+          }
+        }
+      }
+    }
+
+    if (targetOnline) {
+      if (!targetReadable) {
+        planVm.blockers.push(
+          `Could not read storage on target node ${targetName}: ${targetStorageError ?? 'no storage data'}. Shared-storage checks for this VM cannot run.`,
+        );
+      } else if (sourceReadable) {
+        for (const disk of vm.disks) {
+          const sourceEntry = sourceEntries?.find((entry) => entry.storage === disk.sourceStorage);
+          if (!sourceEntry?.shared) continue;
+          const targetEntry = targetEntries?.find((entry) => entry.storage === disk.sourceStorage);
+          if (!targetEntry) addIssue(missingOnTarget, disk.sourceStorage, disk.key);
+          else if (!targetEntry.shared) addIssue(notSharedOnTarget, disk.sourceStorage, disk.key);
+          else if (!targetEntry.enabled) addIssue(disabledOnTarget, disk.sourceStorage, disk.key);
+          else if (!targetEntry.active) addIssue(inactiveOnTarget, disk.sourceStorage, disk.key);
+          else if (!targetEntry.content.includes('images')) addIssue(noImagesOnTarget, disk.sourceStorage, disk.key);
+        }
+        for (const item of attachedMedia) {
+          if (item.kind === 'host' || !item.storage) continue;
+          const storage = item.storage;
+          const spec = MEDIA_SPEC[item.kind];
+          const sourceEntry = sourceEntries?.find((entry) => entry.storage === storage);
+          if (!sourceEntry?.shared) continue;
+          const targetEntry = targetEntries?.find((entry) => entry.storage === storage);
+          if (!targetEntry) {
+            planVm.blockers.push(
+              `${label}: shared storage "${storage}" for ${spec.noun} ${item.key} is not configured on target node ${targetName}.`,
+            );
+          } else if (!targetEntry.shared) {
+            planVm.blockers.push(
+              `${label}: storage "${storage}" for ${spec.noun} ${item.key} is not marked shared on target node ${targetName}.`,
+            );
+          } else if (!targetEntry.enabled) {
+            planVm.blockers.push(
+              `${label}: shared storage "${storage}" for ${spec.noun} ${item.key} is disabled on target node ${targetName}.`,
+            );
+          } else if (!targetEntry.active) {
+            planVm.blockers.push(
+              `${label}: shared storage "${storage}" for ${spec.noun} ${item.key} is not active on target node ${targetName}.`,
+            );
+          } else if (!targetEntry.content.includes(spec.content)) {
+            planVm.blockers.push(
+              `${label}: shared storage "${storage}" for ${spec.noun} ${item.key} does not provide ${spec.contentLabel} on target node ${targetName}.`,
+            );
+          }
+        }
+      }
+    }
+
+    for (const [storage, keys] of unknownOnSource) {
+      planVm.blockers.push(
+        `${label} uses storage "${storage}" (${keys.join(', ')}), but node ${vm.node} did not report that storage. Dashmox cannot confirm that it is shared.`,
+      );
+    }
+    if (localStorages.size > 0) {
+      const list = [...localStorages].map(([storage, keys]) => `${storage} (${keys.join(', ')})`).join('; ');
+      planVm.blockers.push(
+        `${label} has disks on node-local storage: ${list}. Host migration needs every disk on shared storage. Move these disks to shared storage first.`,
+      );
+    }
+    for (const [storage, keys] of disabledOnSource) {
+      planVm.blockers.push(
+        `${label}: shared storage "${storage}" (${keys.join(', ')}) is disabled on source node ${vm.node}.`,
+      );
+    }
+    for (const [storage, keys] of inactiveOnSource) {
+      planVm.blockers.push(
+        `${label}: shared storage "${storage}" (${keys.join(', ')}) is not active on source node ${vm.node}.`,
+      );
+    }
+    for (const [storage, keys] of noImagesOnSource) {
+      planVm.blockers.push(
+        `${label}: shared storage "${storage}" (${keys.join(', ')}) does not accept VM disk images on source node ${vm.node}.`,
+      );
+    }
+    for (const [storage, keys] of missingOnTarget) {
+      planVm.blockers.push(
+        `${label}: shared storage "${storage}" (${keys.join(', ')}) is not configured on target node ${targetName}.`,
+      );
+    }
+    for (const [storage, keys] of notSharedOnTarget) {
+      planVm.blockers.push(
+        `${label}: storage "${storage}" (${keys.join(', ')}) is not marked shared on target node ${targetName}.`,
+      );
+    }
+    for (const [storage, keys] of disabledOnTarget) {
+      planVm.blockers.push(
+        `${label}: shared storage "${storage}" (${keys.join(', ')}) is disabled on target node ${targetName}.`,
+      );
+    }
+    for (const [storage, keys] of inactiveOnTarget) {
+      planVm.blockers.push(
+        `${label}: shared storage "${storage}" (${keys.join(', ')}) is not active on target node ${targetName}.`,
+      );
+    }
+    for (const [storage, keys] of noImagesOnTarget) {
+      planVm.blockers.push(
+        `${label}: shared storage "${storage}" (${keys.join(', ')}) does not accept VM disk images on target node ${targetName}.`,
+      );
+    }
+
+    planVm.action = planVm.blockers.length > 0 ? 'blocked' : 'migrate';
+    vms.push(planVm);
+  }
+
+  const movableVms = vms.filter((vm) => vm.action === 'migrate');
+  const skippedVms = vms.filter((vm) => vm.action === 'skip').length;
+  const blockedVms = vms.filter((vm) => vm.action === 'blocked').length;
+  const liveVms = movableVms.filter((vm) => isLiveStatus(vm.status)).length;
+  const totalDisks = movableVms.reduce((sum, vm) => sum + vm.disks.length, 0);
+  const totalBytes = movableVms.reduce((sum, vm) => sum + vm.totalBytes, 0);
+
+  // Live migration copies running VM memory to the target node. Warn when the
+  // configured memory of the moving VMs is larger than the target's free memory.
+  if (targetOnline && targetFact && targetFact.maxmem > 0 && liveVms > 0) {
+    const incomingMemory = movableVms
+      .filter((vm) => isLiveStatus(vm.status))
+      .reduce((sum, vm) => sum + (vmMemory.get(vm.vmid) ?? 0), 0);
+    const freeMemory = Math.max(0, targetFact.maxmem - targetFact.mem);
+    if (incomingMemory > freeMemory) {
+      globalWarnings.push(
+        `Target node ${targetName} has ${formatBytes(freeMemory)} of memory free. The running VMs in this plan have ${formatBytes(incomingMemory)} of configured memory. The node may not fit every live migration. Check free memory on ${targetName} before you start.`,
+      );
+    }
+  }
+
+  if (globalBlockers.length === 0 && blockedVms === 0 && movableVms.length === 0) {
+    globalBlockers.push('Nothing to migrate. Every selected VM is already on the target node.');
+  }
+
+  const blockers = uniqueStrings([...globalBlockers, ...vms.flatMap((vm) => vm.blockers)]);
+  const warnings = uniqueStrings(globalWarnings);
+
+  return {
+    kind: 'host',
+    request,
+    targetNode: targetName,
+    movableVms: movableVms.length,
+    skippedVms,
+    blockedVms,
+    liveVms,
+    totalDisks,
+    totalBytes,
+    vms,
+    blockers,
+    warnings,
+    canStart: blockers.length === 0 && movableVms.length > 0,
   };
 }

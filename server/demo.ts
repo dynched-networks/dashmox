@@ -1,6 +1,10 @@
 import type {
+  HostMigrationJob,
+  HostMigrationRequest,
+  HostPlanFacts,
   MigrationJob,
   NodeInfo,
+  NodePlanFact,
   Overview,
   PlanFacts,
   PlanRequest,
@@ -62,7 +66,12 @@ const STORAGE_SEEDS: StorageSeed[] = [
     shared: true,
     content: ['images', 'backup', 'iso'],
     supportedFormats: ['raw', 'qcow2', 'vmdk'],
-    perNode: allNodes(t(12), t(2.4)),
+    // Shared NFS share is mounted on pve-01 and pve-02 only, so host migrations
+    // to pve-03 block VMs that keep disks on it.
+    perNode: {
+      'pve-01': { total: t(12), used: t(2.4) },
+      'pve-02': { total: t(12), used: t(2.4) },
+    },
   },
   {
     storage: 'local-zfs',
@@ -460,6 +469,7 @@ function createVm(seed: VmSeed): DemoVm {
       status,
       type,
       template,
+      maxmem: g(seed.maxmemGiB),
       disks,
       snapshots: seed.snapshots ?? 0,
     },
@@ -569,6 +579,7 @@ export class DemoEngine implements StorageEngine {
           type: 'qemu',
           template: false,
           missing: true,
+          maxmem: 0,
           disks: [],
           snapshots: 0,
         };
@@ -580,6 +591,54 @@ export class DemoEngine implements StorageEngine {
       storagesByNode[node] = entries.map((entry) => toNodeStatus(structuredClone(entry), node));
     }
     return { vms, storagesByNode };
+  }
+
+  async collectHostPlanFacts(vmIds: number[], targetNode: string): Promise<HostPlanFacts> {
+    const vms = vmIds.map((vmid): VmPlanFact => {
+      const vm = this.vms.find((candidate) => candidate.fact.vmid === vmid);
+      if (!vm) {
+        return {
+          vmid,
+          name: `VM ${vmid}`,
+          node: '',
+          status: 'unknown',
+          type: 'qemu',
+          template: false,
+          missing: true,
+          maxmem: 0,
+          disks: [],
+          snapshots: 0,
+        };
+      }
+      return structuredClone(vm.fact);
+    });
+
+    const needed = new Set<string>([targetNode]);
+    for (const vm of vms) {
+      if (!vm.missing && !vm.template && vm.type === 'qemu' && vm.node) needed.add(vm.node);
+    }
+    const nodes: NodePlanFact[] = [...needed]
+      .sort((a, b) => a.localeCompare(b))
+      .map((node): NodePlanFact => {
+        const seed = this.nodes.find((item) => item.node === node);
+        if (!seed) {
+          return { node, status: 'unknown', missing: true, cpu: null, maxcpu: 0, mem: 0, maxmem: 0 };
+        }
+        return {
+          node,
+          status: 'online',
+          cpu: seed.cpu,
+          maxcpu: seed.maxcpu,
+          mem: seed.mem,
+          maxmem: seed.maxmem,
+        };
+      });
+
+    const storagesByNode: HostPlanFacts['storagesByNode'] = {};
+    for (const [node, entries] of Object.entries(this.storagesByNode)) {
+      storagesByNode[node] = entries.map((entry) => toNodeStatus(structuredClone(entry), node));
+    }
+    return { vms, nodes, storagesByNode };
   }
 
   async executeDisk(
@@ -652,6 +711,77 @@ export class DemoEngine implements StorageEngine {
     });
   }
 
+  async executeHostMigration(
+    job: HostMigrationJob,
+    _request: HostMigrationRequest,
+    hooks: JobHooks,
+    signal: AbortSignal,
+  ): Promise<JobResult> {
+    const live = job.vmStatus === 'running' || job.vmStatus === 'paused';
+    const sizeGiB = Math.max(0.004, job.totalBytes / GiB);
+    const duration = (live ? 650 : 480) + Math.min(520, Math.sqrt(sizeGiB) * 28);
+    const phase = (progress: number): string => {
+      if (progress < 14) return 'Preparing migration…';
+      if (progress < 52) {
+        return live ? `Copying memory to ${job.targetNode}…` : `Moving VM configuration to ${job.targetNode}…`;
+      }
+      if (progress < 90) return live ? 'Syncing VM state…' : 'Updating node records…';
+      return 'Finishing migration…';
+    };
+
+    hooks.onProgress(0, phase(0));
+
+    return new Promise<JobResult>((resolve, reject) => {
+      let timer: NodeJS.Timeout | null = null;
+      let settled = false;
+
+      const cleanup = (): void => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        signal.removeEventListener('abort', onAbort);
+      };
+      const onAbort = (): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(cancelledError());
+      };
+
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+      const startedAt = Date.now();
+
+      const tick = (): void => {
+        if (settled) return;
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        const elapsed = Date.now() - startedAt;
+        const progress = Math.min(97, Math.round((elapsed / duration) * 97));
+        hooks.onProgress(progress, phase(progress));
+        if (elapsed >= duration) {
+          settled = true;
+          cleanup();
+          this.applyHostMove(job);
+          hooks.onProgress(100, 'Complete');
+          resolve({
+            message: `${live ? 'Live migration' : 'VM migration'} finished. VM ${job.vmid} (${job.vmName}) is now on ${job.targetNode}.`,
+          });
+          return;
+        }
+        timer = setTimeout(tick, 130);
+      };
+
+      timer = setTimeout(tick, 130);
+    });
+  }
+
   private applyMove(job: MigrationJob, request: PlanRequest): void {
     const vm = this.vms.find((candidate) => candidate.fact.vmid === job.vmid);
     if (!vm) return;
@@ -686,6 +816,19 @@ export class DemoEngine implements StorageEngine {
 
     disk.sourceStorage = job.targetStorage;
     disk.volid = `${job.targetStorage}:${suffix}`;
+  }
+
+  private applyHostMove(job: HostMigrationJob): void {
+    const vm = this.vms.find((candidate) => candidate.fact.vmid === job.vmid);
+    if (!vm) return;
+    const fromNode = vm.fact.node;
+    vm.fact.node = job.targetNode;
+    if (vm.fact.status === 'running') {
+      const source = this.nodes.find((node) => node.node === fromNode);
+      const target = this.nodes.find((node) => node.node === job.targetNode);
+      if (source) source.mem = clamp(source.mem - vm.mem, 0, source.maxmem);
+      if (target) target.mem = clamp(target.mem + vm.mem, 0, target.maxmem);
+    }
   }
 
   private adjustStorage(storageName: string, node: string, delta: number): void {

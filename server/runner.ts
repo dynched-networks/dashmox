@@ -1,11 +1,17 @@
-import type { MigrationRun } from '../shared/types.js';
+import type {
+  HostMigrationJob,
+  HostMigrationRequest,
+  MigrationJob,
+  MigrationRun,
+  PlanRequest,
+} from '../shared/types.js';
 import type { StorageEngine } from './engine.js';
 import { errorMessage, isCancelledError } from './errors.js';
 import type { RunStore } from './store.js';
 
 /**
- * Runs disk moves one at a time and stops at the first failure, so a broken
- * storage or permission issue does not cascade through the rest of the group.
+ * Runs migrations one job at a time and stops at the first failure, so a broken
+ * storage, node, or permission issue does not cascade through the rest of the group.
  */
 export class MigrationRunner {
   private readonly active = new Map<string, AbortController>();
@@ -35,6 +41,7 @@ export class MigrationRunner {
 
   private async execute(run: MigrationRun, signal: AbortSignal): Promise<void> {
     const now = (): string => new Date().toISOString();
+    const isHost = run.kind === 'host';
     try {
       run.status = 'running';
       run.startedAt = run.startedAt ?? now();
@@ -56,23 +63,37 @@ export class MigrationRunner {
         this.store.persist();
 
         try {
-          const result = await this.engine.executeDisk(
-            job,
-            run.request,
-            {
-              onProgress: (progress, message) => {
-                if (job.status !== 'running') return;
-                job.progress = progress;
-                if (message !== undefined) job.message = message;
-                this.store.persist();
-              },
-              onUpid: (upid) => {
-                job.upid = upid;
-                this.store.persist();
-              },
-            },
-            signal,
-          );
+          const result =
+            run.kind === 'host'
+              ? await this.engine.executeHostMigration(
+                  job as HostMigrationJob,
+                  run.request as HostMigrationRequest,
+                  {
+                    onProgress: (progress, message) => {
+                      if (job.status !== 'running') return;
+                      job.progress = progress;
+                      if (message !== undefined) job.message = message;
+                      this.store.persist();
+                    },
+                    onUpid: (upid) => {
+                      job.upid = upid;
+                      this.store.persist();
+                    },
+                  },
+                  signal,
+                )
+              : await this.engine.executeDisk(job as MigrationJob, run.request as PlanRequest, {
+                  onProgress: (progress, message) => {
+                    if (job.status !== 'running') return;
+                    job.progress = progress;
+                    if (message !== undefined) job.message = message;
+                    this.store.persist();
+                  },
+                  onUpid: (upid) => {
+                    job.upid = upid;
+                    this.store.persist();
+                  },
+                }, signal);
           job.status = 'succeeded';
           job.progress = 100;
           job.finishedAt = now();
@@ -85,16 +106,18 @@ export class MigrationRunner {
             job.status = 'cancelled';
             job.finishedAt = now();
             job.error = null;
-            job.message = 'Stopped before this disk finished.';
+            job.message = isHost ? 'Stopped before this VM finished.' : 'Stopped before this disk finished.';
             this.store.persist();
             break;
           }
           job.status = 'failed';
           job.finishedAt = now();
           job.error = errorMessage(error);
-          job.message = 'Move failed.';
+          job.message = isHost ? 'Migration failed.' : 'Move failed.';
           job.log = (error as { log?: string | null }).log ?? null;
-          run.error = `Disk ${job.diskKey} on VM ${job.vmid} failed: ${job.error}`;
+          run.error = isHost
+            ? `VM ${job.vmid} (${job.vmName}) failed: ${job.error}`
+            : `Disk ${(job as MigrationJob).diskKey} on VM ${job.vmid} failed: ${job.error}`;
           this.store.persist();
           break;
         }
@@ -107,7 +130,11 @@ export class MigrationRunner {
       for (const job of run.jobs) {
         if (job.status !== 'queued') continue;
         job.status = cancelled ? 'cancelled' : 'skipped';
-        job.message = cancelled ? 'Stopped before this disk started.' : 'Skipped after an earlier failure.';
+        job.message = cancelled
+          ? isHost
+            ? 'Stopped before this VM started.'
+            : 'Stopped before this disk started.'
+          : 'Skipped after an earlier failure.';
         job.finishedAt = finishedAt;
       }
 
@@ -115,7 +142,7 @@ export class MigrationRunner {
       const allSucceeded = run.jobs.length > 0 && run.jobs.every((job) => job.status === 'succeeded');
       if (failed) {
         run.status = 'failed';
-        run.error = run.error ?? 'One or more disks failed to move.';
+        run.error = run.error ?? (isHost ? 'One or more VMs failed to migrate.' : 'One or more disks failed to move.');
       } else if (allSucceeded) {
         run.status = 'succeeded';
         run.error = null;
@@ -137,7 +164,7 @@ export class MigrationRunner {
         if (job.status === 'running') {
           job.status = 'failed';
           job.error = run.error;
-          job.message = 'Move failed.';
+          job.message = isHost ? 'Migration failed.' : 'Move failed.';
           job.finishedAt = finishedAt;
         } else if (job.status === 'queued') {
           job.status = 'skipped';

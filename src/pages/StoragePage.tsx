@@ -211,9 +211,9 @@ export function StoragePage({ overview, onOpenWizard }: StoragePageProps) {
       <div className="scope-note">
         <Info size={16} />
         <p>
-          <strong>Scope of this proof of concept:</strong> Dashmox moves disks to a storage that is available on the VM’s
-          current node (shared storage, or the node’s local pool). To move a VM’s disks to storage on a different node, use
-          a whole-VM migration in Proxmox.
+          <strong>Scope of this proof of concept:</strong> Storage moves send disks to storage that is available on the
+          VM’s current node. To move a VM to another node, use a host migration. Host migrations need shared storage on
+          every disk and do not copy node-local disks.
         </p>
       </div>
     </div>

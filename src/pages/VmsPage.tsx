@@ -5,6 +5,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Server,
   Trash2,
 } from 'lucide-react';
 import type { Overview, VmInfo } from '../../shared/types';
@@ -21,6 +22,7 @@ interface VmsPageProps {
   groups: VmGroup[];
   onGroupsChange: (groups: VmGroup[]) => void;
   onMoveVmIds: (ids: number[]) => void;
+  onMigrateVmIds: (ids: number[]) => void;
   notify: (kind: ToastKind, title: string, message?: string) => void;
 }
 
@@ -30,7 +32,7 @@ function isMovable(vm: VmInfo): boolean {
   return vm.type === 'qemu' && !vm.template;
 }
 
-export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, notify }: VmsPageProps) {
+export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigrateVmIds, notify }: VmsPageProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [nodeFilter, setNodeFilter] = useState('all');
@@ -153,7 +155,7 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, notify 
         <div>
           <span className="eyebrow">Fleet</span>
           <h2>Every guest, one screen.</h2>
-          <p>Browse cluster guests, shape workload groups, and send disks to new storage without opening Proxmox.</p>
+          <p>Browse cluster guests, shape workload groups, and move disks or whole VMs between hosts without opening Proxmox.</p>
         </div>
         <div className="lead-stats">
           <div>
@@ -182,7 +184,7 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, notify 
           <div>
             <span className="eyebrow">Workload groups</span>
             <h2>Move VMs the way you run them.</h2>
-            <p>Save a set of VMs, then plan a storage move for the whole group at once.</p>
+            <p>Save a set of VMs, then plan a storage move or host migration for the whole group at once.</p>
           </div>
           <button type="button" className="btn btn--secondary" onClick={openNewGroup}>
             <Plus size={16} />
@@ -237,15 +239,27 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, notify 
                     <p className="group-card__stale">None of these VMs are in the current cluster.</p>
                   )}
                   <div className="group-card__actions">
-                    <button
-                      type="button"
-                      className="btn btn--small btn--primary"
-                      onClick={() => onMoveVmIds(members.map((vm) => vm.vmid))}
-                      disabled={members.length === 0}
-                    >
-                      <ArrowLeftRight size={14} />
-                      Move storage
-                    </button>
+                    <div className="group-card__buttons">
+                      <button
+                        type="button"
+                        className="btn btn--small btn--primary"
+                        onClick={() => onMoveVmIds(members.map((vm) => vm.vmid))}
+                        disabled={members.length === 0}
+                      >
+                        <ArrowLeftRight size={14} />
+                        Move storage
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--small btn--ghost"
+                        onClick={() => onMigrateVmIds(members.map((vm) => vm.vmid))}
+                        disabled={members.length === 0}
+                        title="Migrate all group VMs to another host"
+                      >
+                        <Server size={14} />
+                        Migrate host
+                      </button>
+                    </div>
                     <div className="group-card__icons">
                       <button
                         type="button"
@@ -333,7 +347,7 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, notify 
             <div className="selection-bar__copy">
               <span className="selection-bar__mark" />
               <strong>{pluralize(selected.size, 'VM')} selected</strong>
-              <span>for an ad-hoc storage move</span>
+              <span>for an ad-hoc move</span>
             </div>
             <div className="selection-bar__actions">
               <button
@@ -343,6 +357,14 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, notify 
               >
                 <ArrowLeftRight size={14} />
                 Move storage
+              </button>
+              <button
+                type="button"
+                className="btn btn--small btn--secondary"
+                onClick={() => onMigrateVmIds([...selected].sort((a, b) => a - b))}
+              >
+                <Server size={14} />
+                Migrate host
               </button>
               <button type="button" className="btn btn--small btn--ghost" onClick={() => setSelected(new Set())}>
                 Clear
@@ -408,7 +430,7 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, notify 
                           disabled={!movable}
                           onChange={() => toggleSelected(vm.vmid)}
                           aria-label={`Select ${vm.name}`}
-                          title={movable ? undefined : 'Containers and templates are not supported by storage moves'}
+                          title={movable ? undefined : 'Containers and templates are not supported by migrations'}
                         />
                       </td>
                       <td>
@@ -473,15 +495,26 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, notify 
                       </td>
                       <td className="col-action">
                         {movable ? (
-                          <button
-                            type="button"
-                            className="btn btn--tiny btn--ghost"
-                            onClick={() => onMoveVmIds([vm.vmid])}
-                            title={`Move storage for ${vm.name}`}
-                          >
-                            <ArrowLeftRight size={13} />
-                            Move
-                          </button>
+                          <div className="row-actions">
+                            <button
+                              type="button"
+                              className="icon-btn icon-btn--sm"
+                              onClick={() => onMoveVmIds([vm.vmid])}
+                              title={`Move storage for ${vm.name}`}
+                              aria-label={`Move storage for ${vm.name}`}
+                            >
+                              <ArrowLeftRight size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              className="icon-btn icon-btn--sm"
+                              onClick={() => onMigrateVmIds([vm.vmid])}
+                              title={`Migrate ${vm.name} to another host`}
+                              aria-label={`Migrate ${vm.name} to another host`}
+                            >
+                              <Server size={14} />
+                            </button>
+                          </div>
                         ) : (
                           <span className="tiny-tag">not movable</span>
                         )}

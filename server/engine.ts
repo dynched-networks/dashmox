@@ -1,4 +1,13 @@
-import type { MigrationJob, Mode, Overview, PlanFacts, PlanRequest } from '../shared/types.js';
+import type {
+  HostMigrationJob,
+  HostMigrationRequest,
+  HostPlanFacts,
+  MigrationJob,
+  Mode,
+  Overview,
+  PlanFacts,
+  PlanRequest,
+} from '../shared/types.js';
 
 export interface JobHooks {
   onProgress(progress: number | null, message?: string): void;
@@ -22,6 +31,13 @@ export interface StorageEngine {
   executeDisk(
     job: MigrationJob,
     request: PlanRequest,
+    hooks: JobHooks,
+    signal: AbortSignal,
+  ): Promise<JobResult>;
+  collectHostPlanFacts(vmIds: number[], targetNode: string): Promise<HostPlanFacts>;
+  executeHostMigration(
+    job: HostMigrationJob,
+    request: HostMigrationRequest,
     hooks: JobHooks,
     signal: AbortSignal,
   ): Promise<JobResult>;

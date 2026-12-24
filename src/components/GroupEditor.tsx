@@ -204,7 +204,7 @@ export function GroupEditor({ open, group, vms, onClose, onSave, onRequestDelete
                 })
               )}
             </div>
-            <p className="field-hint">Containers and templates are hidden: storage moves only support QEMU virtual machines.</p>
+            <p className="field-hint">Containers and templates are hidden: migrations only support QEMU virtual machines.</p>
           </div>
 
           {formError && (

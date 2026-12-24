@@ -66,7 +66,7 @@ export function LoginPage({ notice, onSignedIn }: LoginPageProps) {
               Admin access
             </span>
             <h1>Sign in</h1>
-            <p>Enter the admin password to open the cockpit and manage storage moves.</p>
+            <p>Enter the admin password to open the cockpit and manage storage moves and VM migrations.</p>
           </div>
 
           {notice && (

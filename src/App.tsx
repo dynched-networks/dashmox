@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, LoaderCircle, RefreshCw } from 'lucide-react';
-import type { MigrationRun, Overview } from '../shared/types';
+import type { MigrationKind, MigrationRun, Overview } from '../shared/types';
 import { ApiRequestError, api, setUnauthorizedHandler } from './api';
 import { CustomizePanel } from './components/CustomizePanel';
 import { LogoMark } from './components/Logo';
@@ -19,6 +19,7 @@ import { VmsPage } from './pages/VmsPage';
 
 interface WizardSeed {
   vmIds: number[];
+  kind: MigrationKind;
   nonce: number;
 }
 
@@ -259,8 +260,8 @@ export default function App() {
     if (overviewRef.current) saveGroups(overviewRef.current.mode, next);
   }, []);
 
-  const openWizard = useCallback((vmIds: number[] = []): void => {
-    setWizardSeed({ vmIds, nonce: Date.now() });
+  const openWizard = useCallback((vmIds: number[] = [], kind: MigrationKind = 'storage'): void => {
+    setWizardSeed({ vmIds, kind, nonce: Date.now() });
   }, []);
 
   const handleRunStarted = (run: MigrationRun): void => {
@@ -268,7 +269,11 @@ export default function App() {
     setRuns((previous) => [run, ...previous.filter((item) => item.id !== run.id)]);
     setFocusRunId(run.id);
     navigate('migrations');
-    notify('success', 'Storage move started', `${run.totalDisks} disks queued for ${run.targetStorage}.`);
+    if (run.kind === 'host') {
+      notify('success', 'Host migration started', `${run.jobs.length} VMs queued for ${run.targetNode}.`);
+    } else {
+      notify('success', 'Storage move started', `${run.totalDisks} disks queued for ${run.targetStorage}.`);
+    }
   };
 
   const handleOpenRun = (runId: string): void => {
@@ -276,8 +281,8 @@ export default function App() {
     navigate('migrations');
   };
 
-  const handlePlanAgain = (vmIds: number[]): void => {
-    openWizard(vmIds);
+  const handlePlanAgain = (vmIds: number[], kind: MigrationKind): void => {
+    openWizard(vmIds, kind);
   };
 
   const handleSignedIn = useCallback((): void => {
@@ -362,7 +367,7 @@ export default function App() {
               runs={runs}
               onNavigate={navigate}
               onOpenWizard={() => openWizard([])}
-              onMoveVmIds={(vmIds) => openWizard(vmIds)}
+              onMoveVmIds={(vmIds) => openWizard(vmIds, 'storage')}
               onOpenRun={handleOpenRun}
             />
           )}
@@ -371,7 +376,8 @@ export default function App() {
               overview={overview}
               groups={groups}
               onGroupsChange={updateGroups}
-              onMoveVmIds={(ids) => openWizard(ids)}
+              onMoveVmIds={(ids) => openWizard(ids, 'storage')}
+              onMigrateVmIds={(ids) => openWizard(ids, 'host')}
               notify={notify}
             />
           )}
@@ -401,6 +407,7 @@ export default function App() {
         <MigrationWizard
           key={wizardSeed.nonce}
           initialVmIds={wizardSeed.vmIds}
+          initialKind={wizardSeed.kind}
           overview={overview}
           groups={groups}
           onClose={() => setWizardSeed(null)}

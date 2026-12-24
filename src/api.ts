@@ -1,10 +1,19 @@
-import type { ApiErrorBody, MigrationPlan, MigrationRun, Overview, PlanRequest } from '../shared/types';
+import type {
+  ApiErrorBody,
+  HostMigrationPlan,
+  HostMigrationRequest,
+  MigrationPlan,
+  MigrationRun,
+  Overview,
+  PlanRequest,
+} from '../shared/types';
 
 export class ApiRequestError extends Error {
   constructor(
     message: string,
     public readonly status: number,
     public readonly plan?: MigrationPlan,
+    public readonly hostPlan?: HostMigrationPlan,
   ) {
     super(message);
     this.name = 'ApiRequestError';
@@ -39,7 +48,7 @@ async function request<T>(url: string, init?: RequestInit, skipUnauthorized = fa
     if (response.status === 401 && !skipUnauthorized) unauthorizedHandler?.();
     const message =
       body && typeof body.error === 'string' ? body.error : `The request failed (HTTP ${response.status}).`;
-    throw new ApiRequestError(message, response.status, body?.plan);
+    throw new ApiRequestError(message, response.status, body?.plan, body?.hostPlan);
   }
   return payload as T;
 }
@@ -63,6 +72,10 @@ export const api = {
     request<MigrationPlan>('/api/migrations/plan', jsonRequest('POST', body)),
   startMigration: (body: PlanRequest): Promise<MigrationRun> =>
     request<MigrationRun>('/api/migrations', jsonRequest('POST', body)),
+  planHostMigration: (body: HostMigrationRequest): Promise<HostMigrationPlan> =>
+    request<HostMigrationPlan>('/api/host-migrations/plan', jsonRequest('POST', body)),
+  startHostMigration: (body: HostMigrationRequest): Promise<MigrationRun> =>
+    request<MigrationRun>('/api/host-migrations', jsonRequest('POST', body)),
   cancelMigration: (id: string): Promise<MigrationRun> =>
     request<MigrationRun>(`/api/migrations/${encodeURIComponent(id)}/cancel`, jsonRequest('POST')),
 };

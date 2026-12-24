@@ -1,6 +1,11 @@
 import type {
+  HostMigrationJob,
+  HostMigrationRequest,
+  HostPlanFacts,
   MigrationJob,
   NodeInfo,
+  NodePlanFact,
+  NodeStatus,
   Overview,
   PlanFacts,
   PlanRequest,
@@ -11,7 +16,7 @@ import type {
 } from '../shared/types.js';
 import type { JobHooks, JobResult, StorageEngine } from './engine.js';
 import { MoveError, cancelledError, errorMessage, isCancelledError } from './errors.js';
-import { parseQemuDisks } from './planner.js';
+import { parseQemuDisks, parseQemuMedia } from './planner.js';
 import type { ProxmoxClient } from './proxmox-client.js';
 import { aggregateStorages, parseStorageEntry, toNodeStatus, type RawStorageEntry } from './storage.js';
 import { asBool, asNumber, enc, sleep } from './util.js';
@@ -26,9 +31,26 @@ function arr(value: unknown): unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+function configFacts(
+  config: RawObj,
+  resourceLock: string | null,
+): Pick<VmPlanFact, 'disks' | 'lock' | 'media'> {
+  const configLock = typeof config.lock === 'string' && config.lock.trim() ? config.lock.trim() : null;
+  return {
+    disks: parseQemuDisks(config),
+    lock: configLock ?? resourceLock,
+    media: parseQemuMedia(config),
+  };
+}
+
 function normalizeVmStatus(value: unknown): VmStatus {
   const status = String(value ?? '').toLowerCase();
   return status === 'running' || status === 'stopped' || status === 'paused' ? status : 'unknown';
+}
+
+function normalizeNodeStatus(value: unknown): NodeStatus {
+  const status = String(value ?? '').toLowerCase();
+  return status === 'online' || status === 'offline' ? status : 'unknown';
 }
 
 function parseTags(value: unknown): string[] {
@@ -47,6 +69,11 @@ function parseSnapshotCount(value: unknown): number {
     const snapshot = obj(item);
     return typeof snapshot.name === 'string' && snapshot.name.length > 0 && snapshot.name !== 'current';
   }).length;
+}
+
+interface TaskOutcome {
+  exit: string;
+  lateFinish: boolean;
 }
 
 export class ProxmoxEngine implements StorageEngine {
@@ -198,15 +225,13 @@ export class ProxmoxEngine implements StorageEngine {
     };
   }
 
-  async collectPlanFacts(vmIds: number[]): Promise<PlanFacts> {
-    const resourcesRaw = await this.client.get<unknown>('/cluster/resources', { type: 'vm' });
-    const byId = new Map<number, RawObj>();
-    for (const resource of arr(resourcesRaw).map(obj)) {
-      const vmid = asNumber(resource.vmid, 0);
-      if (vmid > 0) byId.set(vmid, resource);
-    }
-
-    const facts = await Promise.all(
+  /** Read config (and optionally snapshot counts) for the selected VM IDs. */
+  private async buildVmFacts(
+    vmIds: number[],
+    byId: Map<number, RawObj>,
+    withSnapshots: boolean,
+  ): Promise<VmPlanFact[]> {
+    return Promise.all(
       vmIds.map(async (vmid): Promise<VmPlanFact> => {
         const resource = byId.get(vmid);
         if (!resource) {
@@ -218,6 +243,7 @@ export class ProxmoxEngine implements StorageEngine {
             type: 'qemu',
             template: false,
             missing: true,
+            maxmem: 0,
             disks: [],
             snapshots: 0,
           };
@@ -225,6 +251,7 @@ export class ProxmoxEngine implements StorageEngine {
         const type = resource.type === 'lxc' ? 'lxc' : 'qemu';
         const node = String(resource.node ?? '');
         const name = typeof resource.name === 'string' && resource.name ? resource.name : `VM ${vmid}`;
+        const resourceLock = typeof resource.lock === 'string' && resource.lock.trim() ? resource.lock.trim() : null;
         const base: VmPlanFact = {
           vmid,
           name,
@@ -232,13 +259,31 @@ export class ProxmoxEngine implements StorageEngine {
           status: normalizeVmStatus(resource.status),
           type,
           template: asBool(resource.template),
+          maxmem: Math.max(0, asNumber(resource.maxmem)),
           disks: [],
+          lock: resourceLock,
+          media: [],
           snapshots: 0,
         };
         if (type !== 'qemu' || base.template) return base;
 
+        const configUrl = `/nodes/${enc(node)}/qemu/${vmid}/config`;
+        if (!withSnapshots) {
+          try {
+            const config = await this.client.get<unknown>(configUrl, { current: 1 });
+            return { ...base, ...configFacts(obj(config), resourceLock) };
+          } catch (error) {
+            const reason = errorMessage(error);
+            console.warn(`Dashmox could not read the configuration for VM ${vmid}: ${reason}`);
+            return {
+              ...base,
+              readError: `Could not read the configuration for VM ${vmid} (${name}) on node ${node}: ${reason}`,
+            };
+          }
+        }
+
         const [configResult, snapshotResult] = await Promise.allSettled([
-          this.client.get<unknown>(`/nodes/${enc(node)}/qemu/${vmid}/config`, { current: 1 }),
+          this.client.get<unknown>(configUrl, { current: 1 }),
           this.client.get<unknown>(`/nodes/${enc(node)}/qemu/${vmid}/snapshot`),
         ]);
         if (configResult.status === 'rejected') {
@@ -259,12 +304,31 @@ export class ProxmoxEngine implements StorageEngine {
         }
         return {
           ...base,
-          disks: parseQemuDisks(obj(configResult.value)),
+          ...configFacts(obj(configResult.value), resourceLock),
           snapshots,
           ...(snapshotError ? { snapshotError } : {}),
         };
       }),
     );
+  }
+
+  private async readNodeStorage(node: string): Promise<StorageNodeStatus[]> {
+    const raw = await this.client.get<unknown>(`/nodes/${enc(node)}/storage`, { format: 1 });
+    return arr(raw)
+      .map(parseStorageEntry)
+      .filter((entry): entry is RawStorageEntry => entry !== null)
+      .map((entry) => toNodeStatus(entry, node));
+  }
+
+  async collectPlanFacts(vmIds: number[]): Promise<PlanFacts> {
+    const resourcesRaw = await this.client.get<unknown>('/cluster/resources', { type: 'vm' });
+    const byId = new Map<number, RawObj>();
+    for (const resource of arr(resourcesRaw).map(obj)) {
+      const vmid = asNumber(resource.vmid, 0);
+      if (vmid > 0) byId.set(vmid, resource);
+    }
+
+    const facts = await this.buildVmFacts(vmIds, byId, true);
 
     const nodes = [
       ...new Set(
@@ -278,11 +342,7 @@ export class ProxmoxEngine implements StorageEngine {
     await Promise.all(
       nodes.map(async (node) => {
         try {
-          const raw = await this.client.get<unknown>(`/nodes/${enc(node)}/storage`, { format: 1 });
-          storagesByNode[node] = arr(raw)
-            .map(parseStorageEntry)
-            .filter((entry): entry is RawStorageEntry => entry !== null)
-            .map((entry) => toNodeStatus(entry, node));
+          storagesByNode[node] = await this.readNodeStorage(node);
         } catch (error) {
           const message = errorMessage(error);
           storageErrors[node] = message;
@@ -294,6 +354,81 @@ export class ProxmoxEngine implements StorageEngine {
 
     return {
       vms: facts,
+      storagesByNode,
+      ...(Object.keys(storageErrors).length > 0 ? { storageErrors } : {}),
+    };
+  }
+
+  async collectHostPlanFacts(vmIds: number[], targetNode: string): Promise<HostPlanFacts> {
+    const resourcesRaw = await this.client.get<unknown>('/cluster/resources');
+    const resources = arr(resourcesRaw).map(obj);
+    const byId = new Map<number, RawObj>();
+    const nodeMap = new Map<string, NodePlanFact>();
+    for (const resource of resources) {
+      if (resource.type === 'node') {
+        const name =
+          typeof resource.node === 'string' && resource.node
+            ? resource.node
+            : typeof resource.name === 'string'
+              ? resource.name
+              : '';
+        if (!name) continue;
+        nodeMap.set(name, {
+          node: name,
+          status: normalizeNodeStatus(resource.status),
+          cpu: resource.cpu === undefined || resource.cpu === null ? null : asNumber(resource.cpu),
+          maxcpu: Math.max(0, asNumber(resource.maxcpu)),
+          mem: Math.max(0, asNumber(resource.mem)),
+          maxmem: Math.max(0, asNumber(resource.maxmem)),
+        });
+      } else if (resource.type === 'qemu' || resource.type === 'lxc') {
+        const vmid = asNumber(resource.vmid, 0);
+        if (vmid > 0) byId.set(vmid, resource);
+      }
+    }
+
+    const vms = await this.buildVmFacts(vmIds, byId, false);
+
+    const nodeNames = new Set<string>([targetNode]);
+    for (const vm of vms) {
+      if (!vm.missing && !vm.template && vm.type === 'qemu' && vm.node) nodeNames.add(vm.node);
+    }
+    const nodes: NodePlanFact[] = [...nodeNames]
+      .sort((a, b) => a.localeCompare(b))
+      .map(
+        (node): NodePlanFact =>
+          nodeMap.get(node) ?? {
+            node,
+            status: 'unknown',
+            missing: true,
+            cpu: null,
+            maxcpu: 0,
+            mem: 0,
+            maxmem: 0,
+          },
+      );
+
+    const storagesByNode: Record<string, StorageNodeStatus[]> = {};
+    const storageErrors: Record<string, string> = {};
+    for (const node of nodes) storagesByNode[node.node] = [];
+    await Promise.all(
+      nodes
+        .filter((node) => node.status === 'online' && !node.missing)
+        .map(async (node) => {
+          try {
+            storagesByNode[node.node] = await this.readNodeStorage(node.node);
+          } catch (error) {
+            const message = errorMessage(error);
+            storageErrors[node.node] = message;
+            storagesByNode[node.node] = [];
+            console.warn(`Dashmox could not read storage on node ${node.node}: ${message}`);
+          }
+        }),
+    );
+
+    return {
+      vms,
+      nodes,
       storagesByNode,
       ...(Object.keys(storageErrors).length > 0 ? { storageErrors } : {}),
     };
@@ -329,9 +464,69 @@ export class ProxmoxEngine implements StorageEngine {
     hooks.onUpid(upid);
     hooks.onProgress(null, 'Copying disk in Proxmox…');
 
-    const taskUrl = `/nodes/${enc(job.node)}/tasks/${enc(upid)}`;
     const sourceNote = (): string =>
       request.deleteSource ? 'Source volume removed.' : 'Source kept as an unused disk.';
+    const outcome = await this.waitForTask(job.node, upid, signal);
+    return this.settleTask(job.node, upid, outcome, {
+      ok: (lateFinish) =>
+        lateFinish
+          ? `Disk move finished before the stop request took effect. ${sourceNote()}`
+          : `Disk moved. ${sourceNote()}`,
+      warning: (lateFinish) =>
+        lateFinish
+          ? 'Disk move finished with warnings before the stop request took effect.'
+          : 'Disk move finished with warnings.',
+    });
+  }
+
+  async executeHostMigration(
+    job: HostMigrationJob,
+    request: HostMigrationRequest,
+    hooks: JobHooks,
+    signal: AbortSignal,
+  ): Promise<JobResult> {
+    if (signal.aborted) throw cancelledError();
+
+    const live = job.vmStatus === 'running' || job.vmStatus === 'paused';
+    // With shared storage, Proxmox moves the VM configuration and live memory.
+    // Local disk migration stays off: the planner blocks VMs with local disks.
+    const body: Record<string, unknown> = {
+      target: job.targetNode,
+      online: live ? 1 : 0,
+    };
+    if (request.bwlimitMiB && request.bwlimitMiB > 0) {
+      body.bwlimit = Math.max(1, Math.round(request.bwlimitMiB * 1024));
+    }
+
+    hooks.onProgress(null, live ? `Starting live migration to ${job.targetNode}…` : `Starting migration to ${job.targetNode}…`);
+    const upidRaw = await this.client.post<unknown>(
+      `/nodes/${enc(job.sourceNode)}/qemu/${job.vmid}/migrate`,
+      body,
+    );
+    if (typeof upidRaw !== 'string' || !upidRaw.trim()) {
+      throw new MoveError('Proxmox did not return a task ID for this VM migration.');
+    }
+    const upid = upidRaw.trim();
+    hooks.onUpid(upid);
+    hooks.onProgress(null, live ? `Live-migrating VM to ${job.targetNode}…` : `Moving VM configuration to ${job.targetNode}…`);
+
+    const outcome = await this.waitForTask(job.sourceNode, upid, signal);
+    return this.settleTask(job.sourceNode, upid, outcome, {
+      ok: (lateFinish) =>
+        `${live ? 'Live migration' : 'VM migration'} finished${lateFinish ? ' before the stop request took effect' : ''}. VM ${job.vmid} (${job.vmName}) is now on ${job.targetNode}.`,
+      warning: (lateFinish) =>
+        lateFinish
+          ? 'VM migration finished with warnings before the stop request took effect.'
+          : 'VM migration finished with warnings.',
+    });
+  }
+
+  /**
+   * Poll a Proxmox task until it stops. On cancellation, stop the task and
+   * check whether it already finished before the stop request took effect.
+   */
+  private async waitForTask(node: string, upid: string, signal: AbortSignal): Promise<TaskOutcome> {
+    const taskUrl = `/nodes/${enc(node)}/tasks/${enc(upid)}`;
     const readStatus = async (): Promise<{ state: string; exit: string }> => {
       const status = obj(await this.client.get<unknown>(`${taskUrl}/status`));
       return {
@@ -339,35 +534,12 @@ export class ProxmoxEngine implements StorageEngine {
         exit: typeof status.exitstatus === 'string' ? status.exitstatus.trim() : '',
       };
     };
-    const settledResult = async (exit: string, prefix = ''): Promise<JobResult> => {
-      if (exit === 'OK') {
-        return {
-          message: prefix
-            ? `Disk move finished ${prefix}. ${sourceNote()}`
-            : `Disk moved. ${sourceNote()}`,
-        };
-      }
-      const log = await this.fetchTaskLog(job.node, upid).catch(() => null);
-      if (exit.startsWith('WARNINGS')) {
-        return {
-          message: prefix
-            ? `Disk move finished with warnings ${prefix}.`
-            : 'Disk move finished with warnings.',
-          warning: `Proxmox task status: ${exit}`,
-          log: log ?? undefined,
-        };
-      }
-      throw new MoveError(
-        exit ? `Proxmox task failed: ${exit}` : 'Proxmox task stopped without an exit status.',
-        log,
-      );
-    };
 
     try {
       while (true) {
         if (signal.aborted) throw cancelledError();
         const { state, exit } = await readStatus();
-        if (state === 'stopped') return await settledResult(exit);
+        if (state === 'stopped') return { exit, lateFinish: false };
         await sleep(900, signal);
       }
     } catch (error) {
@@ -390,12 +562,38 @@ export class ProxmoxEngine implements StorageEngine {
         outcome = null;
       }
       if (outcome?.state === 'stopped') {
-        return await settledResult(outcome.exit, 'before the stop request took effect');
+        return { exit: outcome.exit, lateFinish: true };
       }
       throw new MoveError(
         `Dashmox could not confirm the stop of Proxmox task ${upid}: ${errorMessage(deleteError)}. The task may still be running. Check the task list in Proxmox before you continue.`,
       );
     }
+  }
+
+  private async settleTask(
+    node: string,
+    upid: string,
+    outcome: TaskOutcome,
+    messages: {
+      ok: (lateFinish: boolean) => string;
+      warning: (lateFinish: boolean) => string;
+    },
+  ): Promise<JobResult> {
+    if (outcome.exit === 'OK') {
+      return { message: messages.ok(outcome.lateFinish) };
+    }
+    const log = await this.fetchTaskLog(node, upid).catch(() => null);
+    if (outcome.exit.startsWith('WARNINGS')) {
+      return {
+        message: messages.warning(outcome.lateFinish),
+        warning: `Proxmox task status: ${outcome.exit}`,
+        log: log ?? undefined,
+      };
+    }
+    throw new MoveError(
+      outcome.exit ? `Proxmox task failed: ${outcome.exit}` : 'Proxmox task stopped without an exit status.',
+      log,
+    );
   }
 
   /** Read the task log from the start in pages, so the returned tail holds the real error lines. */

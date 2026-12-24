@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import type { MigrationJob, MigrationRun } from '../shared/types.js';
+import type { HostMigrationJob, HostMigrationRun, MigrationJob, MigrationRun } from '../shared/types.js';
 import {
   AuthManager,
   LoginThrottle,
@@ -17,7 +17,12 @@ import { loadConfig, type AppConfig } from './config.js';
 import { DemoEngine } from './demo.js';
 import type { StorageEngine } from './engine.js';
 import { ApiError, ProxmoxHttpError, UpstreamError, errorMessage } from './errors.js';
-import { buildPlan, normalizePlanRequest } from './planner.js';
+import {
+  buildHostMigrationPlan,
+  buildPlan,
+  normalizeHostMigrationRequest,
+  normalizePlanRequest,
+} from './planner.js';
 import { ProxmoxClient } from './proxmox-client.js';
 import { ProxmoxEngine } from './proxmox.js';
 import { MigrationRunner } from './runner.js';
@@ -127,6 +132,12 @@ app.post('/api/migrations/plan', async (req, res) => {
   res.json(buildPlan(facts, request));
 });
 
+app.post('/api/host-migrations/plan', async (req, res) => {
+  const request = normalizeHostMigrationRequest(req.body);
+  const facts = await engine.collectHostPlanFacts(request.vmIds, request.targetNode);
+  res.json(buildHostMigrationPlan(facts, request));
+});
+
 app.get('/api/migrations', (_req, res) => {
   res.json(store.all());
 });
@@ -174,6 +185,7 @@ app.post('/api/migrations', async (req, res) => {
 
   const run: MigrationRun = {
     id: randomUUID(),
+    kind: 'storage',
     createdAt: new Date().toISOString(),
     startedAt: null,
     finishedAt: null,
@@ -186,6 +198,68 @@ app.post('/api/migrations', async (req, res) => {
     skippedDisks: plan.skippedDisks,
     totalBytes: plan.totalBytes,
     vmCount: new Set(jobs.map((job) => job.vmid)).size,
+    jobs,
+    warnings: plan.warnings,
+    error: null,
+  };
+
+  store.add(run);
+  runner.start(run);
+  res.status(201).json(run);
+});
+
+app.post('/api/host-migrations', async (req, res) => {
+  const request = normalizeHostMigrationRequest(req.body);
+  // Always re-read cluster state and re-run every check before creating a run.
+  const facts = await engine.collectHostPlanFacts(request.vmIds, request.targetNode);
+  const plan = buildHostMigrationPlan(facts, request);
+  if (!plan.canStart) {
+    res.status(409).json({
+      error: plan.blockers[0] ?? 'This plan has blockers and cannot start.',
+      hostPlan: plan,
+    });
+    return;
+  }
+
+  const jobs: HostMigrationJob[] = [];
+  for (const vm of plan.vms) {
+    if (vm.action !== 'migrate') continue;
+    jobs.push({
+      id: randomUUID(),
+      vmid: vm.vmid,
+      vmName: vm.name,
+      sourceNode: vm.node,
+      targetNode: plan.targetNode,
+      vmStatus: vm.status,
+      diskCount: vm.disks.length,
+      totalBytes: vm.totalBytes,
+      sharedStorages: [...new Set(vm.disks.map((disk) => disk.sourceStorage))],
+      status: 'queued',
+      progress: null,
+      message: null,
+      warning: null,
+      upid: null,
+      error: null,
+      log: null,
+      startedAt: null,
+      finishedAt: null,
+    });
+  }
+
+  const run: HostMigrationRun = {
+    id: randomUUID(),
+    kind: 'host',
+    createdAt: new Date().toISOString(),
+    startedAt: null,
+    finishedAt: null,
+    request: plan.request,
+    targetNode: plan.targetNode,
+    status: 'queued',
+    cancelRequested: false,
+    vmCount: jobs.length,
+    skippedVms: plan.skippedVms,
+    totalDisks: plan.totalDisks,
+    totalBytes: plan.totalBytes,
     jobs,
     warnings: plan.warnings,
     error: null,

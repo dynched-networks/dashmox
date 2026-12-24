@@ -64,7 +64,7 @@ export function Topbar({
         </button>
         <button type="button" className="btn btn--primary topbar__cta" onClick={onOpenWizard}>
           <ArrowLeftRight size={16} />
-          <span>New storage move</span>
+          <span>New migration</span>
         </button>
       </div>
     </header>

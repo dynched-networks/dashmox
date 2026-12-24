@@ -92,12 +92,29 @@ export interface PlanRequest {
   bwlimitMiB: number | null;
 }
 
+export interface HostMigrationRequest {
+  vmIds: number[];
+  targetNode: string;
+  /** Bandwidth cap in MiB/s. null means no explicit limit. */
+  bwlimitMiB: number | null;
+}
+
 export interface VmDiskFact {
   key: string;
   sourceStorage: string;
   volid: string;
   sizeBytes: number;
   unused: boolean;
+}
+
+export type VmMediaKind = 'iso' | 'cloudinit' | 'volume' | 'host';
+
+export interface VmMediaFact {
+  key: string;
+  /** Storage ID, or null for a physical drive or host device. */
+  storage: string | null;
+  volid: string;
+  kind: VmMediaKind;
 }
 
 export interface VmPlanFact {
@@ -112,7 +129,13 @@ export interface VmPlanFact {
   readError?: string;
   /** Set when the snapshot list could not be read. The planner turns this into a warning. */
   snapshotError?: string;
+  /** Configured memory in bytes. Used for target node capacity checks. */
+  maxmem: number;
   disks: VmDiskFact[];
+  /** Proxmox lock name (for example "backup") when the guest is locked. */
+  lock?: string | null;
+  /** Attached cdrom, ISO, cloud-init, and host-device volumes. */
+  media?: VmMediaFact[];
   snapshots: number;
 }
 
@@ -120,6 +143,24 @@ export interface PlanFacts {
   vms: VmPlanFact[];
   storagesByNode: Record<string, StorageNodeStatus[]>;
   /** Per-node storage read failures, keyed by node name. */
+  storageErrors?: Record<string, string>;
+}
+
+export interface NodePlanFact {
+  node: string;
+  status: NodeStatus;
+  missing?: boolean;
+  cpu: number | null;
+  maxcpu: number;
+  mem: number;
+  maxmem: number;
+}
+
+export interface HostPlanFacts {
+  vms: VmPlanFact[];
+  /** The source nodes of the selected VMs plus the target node. */
+  nodes: NodePlanFact[];
+  storagesByNode: Record<string, StorageNodeStatus[]>;
   storageErrors?: Record<string, string>;
 }
 
@@ -147,6 +188,7 @@ export interface PlanVm {
 }
 
 export interface MigrationPlan {
+  kind: 'storage';
   request: PlanRequest;
   targetStorage: string;
   targetShared: boolean;
@@ -159,6 +201,49 @@ export interface MigrationPlan {
   warnings: string[];
   canStart: boolean;
 }
+
+export interface HostPlanDisk {
+  key: string;
+  sourceStorage: string;
+  sizeBytes: number;
+  unused: boolean;
+  /** True when the storage is shared on the VM's node. null means Dashmox could not verify it. */
+  shared: boolean | null;
+}
+
+export interface HostPlanVm {
+  vmid: number;
+  name: string;
+  node: string;
+  status: VmStatus;
+  type: VmType;
+  template: boolean;
+  action: 'migrate' | 'skip' | 'blocked';
+  reason: string | null;
+  disks: HostPlanDisk[];
+  totalBytes: number;
+  blockers: string[];
+}
+
+export interface HostMigrationPlan {
+  kind: 'host';
+  request: HostMigrationRequest;
+  targetNode: string;
+  /** Selected VMs that can migrate to the target node. */
+  movableVms: number;
+  skippedVms: number;
+  blockedVms: number;
+  /** Running or paused VMs that migrate online. */
+  liveVms: number;
+  totalDisks: number;
+  totalBytes: number;
+  vms: HostPlanVm[];
+  blockers: string[];
+  warnings: string[];
+  canStart: boolean;
+}
+
+export type MigrationKind = 'storage' | 'host';
 
 export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'cancelled';
@@ -186,26 +271,64 @@ export interface MigrationJob {
   finishedAt: string | null;
 }
 
-export interface MigrationRun {
+export interface HostMigrationJob {
+  id: string;
+  vmid: number;
+  vmName: string;
+  sourceNode: string;
+  targetNode: string;
+  vmStatus: VmStatus;
+  diskCount: number;
+  totalBytes: number;
+  sharedStorages: string[];
+  status: JobStatus;
+  /** 0..100 when the engine reports progress, null when progress is not known. */
+  progress: number | null;
+  message: string | null;
+  warning: string | null;
+  upid: string | null;
+  error: string | null;
+  log: string | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface MigrationRunBase {
   id: string;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
-  request: PlanRequest;
-  targetStorage: string;
-  targetShared: boolean;
   status: RunStatus;
   cancelRequested: boolean;
-  totalDisks: number;
-  skippedDisks: number;
-  totalBytes: number;
+  /** Number of VMs that this run moves. */
   vmCount: number;
-  jobs: MigrationJob[];
+  totalDisks: number;
+  totalBytes: number;
   warnings: string[];
   error: string | null;
 }
 
+export interface StorageMigrationRun extends MigrationRunBase {
+  kind: 'storage';
+  request: PlanRequest;
+  targetStorage: string;
+  targetShared: boolean;
+  skippedDisks: number;
+  jobs: MigrationJob[];
+}
+
+export interface HostMigrationRun extends MigrationRunBase {
+  kind: 'host';
+  request: HostMigrationRequest;
+  targetNode: string;
+  skippedVms: number;
+  jobs: HostMigrationJob[];
+}
+
+export type MigrationRun = StorageMigrationRun | HostMigrationRun;
+
 export interface ApiErrorBody {
   error: string;
   plan?: MigrationPlan;
+  hostPlan?: HostMigrationPlan;
 }

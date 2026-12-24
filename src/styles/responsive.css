@@ -169,6 +169,10 @@
     flex: 1;
     min-width: 150px;
   }
+  .wizard-kind {
+    order: 2;
+    width: 100%;
+  }
   .wizard__rail-head h2 {
     margin-top: 3px;
     font-size: 18px;
@@ -511,7 +515,8 @@
   .review-stats {
     gap: 8px;
   }
-  .plan-disk {
+  .plan-disk,
+  .plan-disk--host {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 7px 10px;
   }

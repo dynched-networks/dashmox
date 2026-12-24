@@ -1,6 +1,6 @@
 # Dashmox
 
-A customizable Proxmox VE dashboard with a focused storage management feature: move every disk for one VM or a saved group of VMs to a new storage in one operation.
+A customizable Proxmox VE dashboard with a focused migration feature: move every disk for one VM or a saved group of VMs to new storage, or migrate a group of VMs to another host, in one operation.
 
 Dashmox is an initial proof of concept. It runs as a single Docker container and starts in a built-in demo mode, so you can try every screen before connecting a real cluster. A sign-in page protects the cockpit with one admin password.
 
@@ -10,6 +10,7 @@ Dashmox is an initial proof of concept. It runs as a single Docker container and
 - **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core".
 - **Storage** — per-datastore capacity, usage, content types, formats, and node availability.
 - **Storage moves** — a three-step wizard (Sources → Target → Review) that plans and runs all disk moves for a VM or group.
+- **Host migrations** — move several VMs to another node from the same wizard. Dashmox checks shared storage, node state, target storage access, and target memory before it allows a run.
 
 ## Quick start (demo)
 
@@ -81,11 +82,12 @@ Set these environment variables in `.env`. For `docker run`, pass the container 
    - `Sys.Audit` — read cluster status and version
    - `VM.Audit` — read VM configuration, disks, and snapshots
    - `VM.Config.Disk` — move VM disks
+   - `VM.Migrate` — migrate VMs between cluster nodes
    - `Datastore.Audit` — read storage status
    - `Datastore.AllocateSpace` — write to the target storage
 2. **Datacenter → Permissions → Users** and add a user, for example `dashmox@pve`, or use an existing account.
 3. **Datacenter → Permissions → API Tokens** and create a token for that user, for example `dashmox@pve!dashmox`. Save the secret; Proxmox shows it only once. Leave **Privilege Separation** unchecked so the token inherits the user's permissions, or grant the same role to the token path separately.
-4. **Datacenter → Permissions → Add → User Permission**: choose the user, path `/`, and the `Dashmox` role. If you prefer tighter scope, grant the audit privileges at `/`, and `VM.Config.Disk` on `/vms` plus `Datastore.AllocateSpace` on the target storage path.
+4. **Datacenter → Permissions → Add → User Permission**: choose the user, path `/`, and the `Dashmox` role. If you prefer tighter scope, grant the audit privileges at `/`, `VM.Config.Disk` and `VM.Migrate` on `/vms`, and `Datastore.AllocateSpace` on the target storage path.
 
 Set `PROXMOX_TOKEN_ID` to the full token ID (`user@realm!token-name`) and `PROXMOX_TOKEN_SECRET` to the secret.
 
@@ -106,10 +108,32 @@ Safety checks in the planner:
 - Unused disks are included in the plan and flagged on their own row.
 - Format support is advisory: if the target does not report the chosen format, Proxmox uses the storage's default format.
 
+## How host migrations work
+
+A host migration moves one VM, several VMs, or a saved group to another cluster node. With shared storage, Proxmox moves the VM configuration and live memory, not disk data.
+
+1. **Sources** — pick one VM, several VMs, or a saved group. Use **Migrate host** on the Virtual machines page, or switch the wizard to **Host migration**.
+2. **Target host** — choose an online node and set an optional bandwidth cap in MiB/s. VMs already on the target node are skipped. Running VMs migrate online; stopped VMs migrate offline.
+3. **Review** — Dashmox reads fresh cluster facts and shows each VM, its node route, every disk, and any blockers or warnings.
+
+Host migration checks:
+
+- The target node must exist and be online. Source nodes must be online too.
+- Every disk, including unused disks, must be on **shared** storage. A VM with a disk on node-local storage is blocked. Move those disks to shared storage first.
+- Attached CD-ROM, ISO, cloud-init, and other volumes must also be on shared storage. A local ISO image or cloud-init disk blocks the plan. Physical drives and host devices attached to a VM block the plan.
+- The shared storage must be enabled and active, and provide the needed content (`images` for disks and cloud-init, `iso` for ISO images), on both the source and target nodes.
+- Locked VMs are blocked until the Proxmox lock clears. LXC containers, templates, and missing VM IDs are blocked too. Host migrations support QEMU virtual machines only.
+- VMs already on the target node are skipped. If every selected VM is already there, the plan is blocked.
+- If the configured memory of the running VMs in the plan is larger than the free memory on the target node, Dashmox shows a warning. Proxmox can reject a live migration when memory runs out.
+- Live migration also needs compatible network bridges on both nodes. Proxmox checks this when the migration starts.
+
+When you press start, the server rebuilds the plan again from fresh facts and rejects the run if anything is blocked. VMs migrate **one at a time**. The run stops at the first failure; later VMs are marked skipped. You can stop an active run. Finished VMs stay on the target node. Proxmox task logs show up when a task fails or ends with warnings.
+
 ## Important limitations
 
-- **Same node only.** Proxmox's `move_disk` API moves a disk to a storage available on the VM's current node. Dashmox does not migrate VMs between nodes. To move a VM's disks to storage that exists only on another node, migrate the whole VM in Proxmox first.
-- **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state and move disks in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
+- **Storage moves stay on one node.** Proxmox's `move_disk` API moves a disk to a storage available on the VM's current node. To move a VM to another node, use a host migration.
+- **Host migrations need shared storage.** Dashmox blocks host migrations if a selected VM has a disk or attached volume (ISO, cloud-init) on node-local storage, uses a physical host device, is locked, if shared storage is unavailable or unhealthy on a source or target node, or if a source or target node is offline. Dashmox does not copy node-local disks. Use Proxmox directly if you need a migration with local disks.
+- **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state and start storage moves or host migrations in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
 - **Demo resets.** Demo runs live in memory and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever.
 - **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups are stored in `localStorage` per browser and per mode.
 - **Single process, no queue.** One server process runs migrations sequentially. There is no locking across multiple container replicas.
@@ -125,13 +149,15 @@ All API routes except `GET /api/health`, `POST /api/auth/login`, and `POST /api/
 | `POST` | `/api/auth/login` | Sign in with `{ "password": "..." }`. Sets the session cookie. |
 | `POST` | `/api/auth/logout` | End the current session and clear the cookie. |
 | `GET` | `/api/overview` | Cluster, node, VM, and storage summary. |
-| `POST` | `/api/migrations/plan` | Build a side-effect-free plan from fresh facts. |
-| `GET` | `/api/migrations` | List runs. |
-| `POST` | `/api/migrations` | Re-plan, then start a run. Returns `409` with the plan if blocked. |
-| `GET` | `/api/migrations/:id` | One run with disk jobs and progress. |
+| `POST` | `/api/migrations/plan` | Build a side-effect-free storage move plan from fresh facts. |
+| `GET` | `/api/migrations` | List runs (storage moves and host migrations). |
+| `POST` | `/api/migrations` | Re-plan, then start a storage move. Returns `409` with the plan if blocked. |
+| `POST` | `/api/host-migrations/plan` | Build a side-effect-free host migration plan from fresh facts. |
+| `POST` | `/api/host-migrations` | Re-plan, then start a host migration. Returns `409` with `hostPlan` if blocked. |
+| `GET` | `/api/migrations/:id` | One run with its job list and progress. |
 | `POST` | `/api/migrations/:id/cancel` | Stop an active run. |
 
-Example plan request:
+Example storage move plan request:
 
 ```json
 {
@@ -140,6 +166,16 @@ Example plan request:
   "format": "auto",
   "deleteSource": true,
   "bwlimitMiB": null
+}
+```
+
+Example host migration plan request:
+
+```json
+{
+  "vmIds": [102, 105, 107],
+  "targetNode": "pve-02",
+  "bwlimitMiB": 200
 }
 ```
 

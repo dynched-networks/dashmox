@@ -13,14 +13,14 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'vms', label: 'Virtual machines', icon: Server },
   { id: 'storage', label: 'Storage', icon: HardDrive },
-  { id: 'migrations', label: 'Storage moves', icon: ArrowLeftRight },
+  { id: 'migrations', label: 'Migrations', icon: ArrowLeftRight },
 ];
 
 export const VIEW_TITLES: Record<View, string> = {
   overview: 'Cluster overview',
   vms: 'Virtual machines',
   storage: 'Storage',
-  migrations: 'Storage moves',
+  migrations: 'Migrations',
 };
 
 export function viewFromHash(): View {

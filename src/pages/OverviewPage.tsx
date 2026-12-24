@@ -58,10 +58,10 @@ export function OverviewPage({
     subline = 'Dashmox reached the API but did not find any cluster nodes.';
   } else if (quorate === false) {
     headline = 'Quorum is lost.';
-    subline = 'The cluster has no quorum. Check cluster membership before you start a storage move.';
+    subline = 'The cluster has no quorum. Check cluster membership before you start a migration.';
   } else if (!allOnline) {
     headline = 'Cluster needs attention.';
-    subline = `${overview.onlineNodes} of ${overview.nodeCount} nodes are online${quorate ? ' · quorum is held' : ''}. Check the offline node before moving storage.`;
+    subline = `${overview.onlineNodes} of ${overview.nodeCount} nodes are online${quorate ? ' · quorum is held' : ''}. Check the offline node before you start a migration.`;
   } else if (quorate === null) {
     headline = 'Cluster is reachable.';
     subline = `All ${overview.nodeCount} nodes are online. Proxmox did not report quorum state.`;
@@ -430,7 +430,7 @@ export function OverviewPage({
           <header className="panel__head">
             <div>
               <span className="eyebrow">Activity</span>
-              <h3>Recent storage moves</h3>
+              <h3>Recent migrations</h3>
             </div>
             {runs.length > 0 && (
               <button type="button" className="text-link" onClick={() => onNavigate('migrations')}>
@@ -442,11 +442,11 @@ export function OverviewPage({
           {recentRuns.length === 0 ? (
             <div className="mini-empty mini-empty--panel">
               <ArrowLeftRight size={22} />
-              <strong>No storage moves yet.</strong>
-              <span>Build a plan for one VM or a whole group, review it, then follow it here.</span>
+              <strong>No migrations yet.</strong>
+              <span>Move disks to new storage or VMs to another host. Plan one VM or a whole group, review it, then follow it here.</span>
               <button type="button" className="btn btn--small btn--soft" onClick={onOpenWizard}>
                 <Plus size={14} />
-                Plan a move
+                Plan a migration
               </button>
             </div>
           ) : (
@@ -462,10 +462,12 @@ export function OverviewPage({
                     <span>{formatRelative(run.createdAt)}</span>
                   </div>
                   <strong>
-                    {pluralize(run.vmCount, 'VM')} → {run.targetStorage}
+                    {pluralize(run.vmCount, 'VM')} → {run.kind === 'host' ? run.targetNode : run.targetStorage}
                   </strong>
                   <small>
-                    {pluralize(run.totalDisks, 'disk')} · {formatBytes(run.totalBytes)}
+                    {run.kind === 'host'
+                      ? `Host migration · ${pluralize(run.totalDisks, 'disk')}`
+                      : `Storage move · ${pluralize(run.totalDisks, 'disk')} · ${formatBytes(run.totalBytes)}`}
                   </small>
                 </button>
               ))}

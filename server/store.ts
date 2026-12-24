@@ -24,7 +24,10 @@ export class RunStore {
       if (Array.isArray(raw.runs)) {
         for (const item of raw.runs) {
           if (item && typeof item === 'object' && typeof (item as MigrationRun).id === 'string') {
-            this.runs.push(item as MigrationRun);
+            const run = item as MigrationRun & { kind?: string };
+            // Runs saved before host migrations existed are storage moves.
+            if (run.kind !== 'host') run.kind = 'storage';
+            this.runs.push(run);
           }
         }
       }

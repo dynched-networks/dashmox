@@ -11,7 +11,14 @@ import {
   RotateCcw,
   Square,
 } from 'lucide-react';
-import type { MigrationJob, MigrationRun, Overview } from '../../shared/types';
+import type {
+  HostMigrationJob,
+  MigrationJob,
+  MigrationKind,
+  MigrationRun,
+  Overview,
+  StorageMigrationRun,
+} from '../../shared/types';
 import { api } from '../api';
 import {
   diskFormatLabel,
@@ -33,7 +40,7 @@ interface MigrationsPageProps {
   runs: MigrationRun[];
   initialRunId: string | null;
   onOpenWizard: () => void;
-  onPlanAgain: (vmIds: number[]) => void;
+  onPlanAgain: (vmIds: number[], kind: MigrationKind) => void;
   notify: (kind: ToastKind, title: string, message?: string) => void;
 }
 
@@ -42,6 +49,10 @@ interface JobGroup {
   vmName: string;
   node: string;
   jobs: MigrationJob[];
+}
+
+function runTitle(run: MigrationRun): string {
+  return `${pluralize(run.vmCount, 'VM')} → ${run.kind === 'host' ? run.targetNode : run.targetStorage}`;
 }
 
 function runProgress(run: MigrationRun): number {
@@ -61,7 +72,7 @@ function runTone(run: MigrationRun): MeterTone {
   return 'accent';
 }
 
-function buildJobGroups(run: MigrationRun): JobGroup[] {
+function buildJobGroups(run: StorageMigrationRun): JobGroup[] {
   const groups = new Map<number, JobGroup>();
   for (const job of run.jobs) {
     let group = groups.get(job.vmid);
@@ -74,14 +85,50 @@ function buildJobGroups(run: MigrationRun): JobGroup[] {
   return [...groups.values()];
 }
 
-function jobFootMessage(job: MigrationJob): { text: string; tone: 'danger' | 'warn' | 'normal' } {
+function jobFootMessage(
+  job: MigrationJob | HostMigrationJob,
+  kind: MigrationKind,
+): { text: string; tone: 'danger' | 'warn' | 'normal' } {
   if (job.error) return { text: job.error, tone: 'danger' };
   if (job.warning) {
     return { text: `${job.message ?? 'Finished with warnings.'} ${job.warning}`, tone: 'warn' };
   }
   if (job.message) return { text: job.message, tone: 'normal' };
-  if (job.status === 'queued') return { text: 'Waiting for earlier disks.', tone: 'normal' };
+  if (job.status === 'queued') {
+    return { text: kind === 'host' ? 'Waiting for earlier VMs.' : 'Waiting for earlier disks.', tone: 'normal' };
+  }
   return { text: '', tone: 'normal' };
+}
+
+function JobFoot({ job, kind }: { job: MigrationJob | HostMigrationJob; kind: MigrationKind }) {
+  const foot = jobFootMessage(job, kind);
+  if (!foot.text && !job.upid) return null;
+  return (
+    <div className="job-row__foot">
+      {foot.text && (
+        <span
+          className={foot.tone === 'danger' ? 'text-danger' : foot.tone === 'warn' ? 'text-warn' : undefined}
+        >
+          {foot.text}
+        </span>
+      )}
+      {job.upid && (
+        <span className="job-row__upid" title={job.upid}>
+          UPID {shortId(job.upid.replace(/^UPID:/, ''))}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function JobLog({ job }: { job: MigrationJob | HostMigrationJob }) {
+  if (!job.log) return null;
+  return (
+    <details className="job-log">
+      <summary>Show task log</summary>
+      <pre>{job.log}</pre>
+    </details>
+  );
 }
 
 export function MigrationsPage({
@@ -121,7 +168,13 @@ export function MigrationsPage({
     setCancelling(true);
     try {
       await api.cancelMigration(selected.id);
-      notify('info', 'Stop requested', 'Dashmox is stopping the active disk move and skipping the rest.');
+      notify(
+        'info',
+        'Stop requested',
+        selected.kind === 'host'
+          ? 'Dashmox is stopping the active VM migration and skipping the rest.'
+          : 'Dashmox is stopping the active disk move and skipping the rest.',
+      );
     } catch (error) {
       notify('error', 'Could not stop the run', error instanceof Error ? error.message : 'Unknown error.');
     } finally {
@@ -130,7 +183,6 @@ export function MigrationsPage({
     }
   };
 
-  const jobGroups = selected ? buildJobGroups(selected) : [];
   const isActive = selected ? selected.status === 'queued' || selected.status === 'running' : false;
   const completedCount = selected ? selected.jobs.filter((job) => job.status === 'succeeded').length : 0;
   const movingCount = selected ? selected.jobs.filter((job) => job.status === 'running').length : 0;
@@ -139,13 +191,14 @@ export function MigrationsPage({
   const unmovedCount = selected
     ? selected.jobs.filter((job) => job.status === 'skipped' || job.status === 'cancelled').length
     : 0;
+  const unitSingular = selected?.kind === 'host' ? 'VM' : 'disk';
 
   return (
     <div className="page-stack">
       <section className="page-lead page-lead--compact">
         <div>
           <span className="eyebrow">Migration history</span>
-          <h2>Every move, disk by disk.</h2>
+          <h2>Every move, one clear plan.</h2>
           <p>
             {overview.mode === 'demo'
               ? 'Demo runs are simulated and kept in memory until the server restarts.'
@@ -188,17 +241,18 @@ export function MigrationsPage({
             </div>
             <div className="empty-target">
               <HardDrive size={24} />
-              <strong>new storage</strong>
-              <small>all disks · one run</small>
+              <strong>new target</strong>
+              <small>storage or host · one run</small>
             </div>
           </div>
-          <h2>No storage moves yet.</h2>
+          <h2>No migrations yet.</h2>
           <p>
-            Choose a VM or a workload group. Dashmox checks every disk, then moves them one at a time with live status.
+            Choose VMs or a workload group, then move their disks to new storage or migrate them to another host.
+            Dashmox checks everything first, then runs the plan one step at a time with live status.
           </p>
           <button type="button" className="btn btn--primary" onClick={onOpenWizard}>
             <ArrowLeftRight size={16} />
-            Plan your first move
+            Plan your first migration
           </button>
         </div>
       ) : (
@@ -221,23 +275,28 @@ export function MigrationsPage({
                     aria-current={run.id === selectedId ? 'true' : undefined}
                   >
                     <span className="run-card__top">
-                      <StatusPill
-                        status={run.status}
-                        pulse={run.status === 'running'}
-                        label={run.cancelRequested && active ? 'Stopping' : undefined}
-                      />
+                      <span className="run-card__badges">
+                        <StatusPill
+                          status={run.status}
+                          pulse={run.status === 'running'}
+                          label={run.cancelRequested && active ? 'Stopping' : undefined}
+                        />
+                        <span className={`run-kind run-kind--${run.kind}`}>
+                          {run.kind === 'host' ? 'Host' : 'Storage'}
+                        </span>
+                      </span>
                       <span>{formatRelative(run.createdAt)}</span>
                     </span>
-                    <strong className="run-card__title">
-                      {pluralize(run.vmCount, 'VM')} <span>→</span> {run.targetStorage}
-                    </strong>
+                    <strong className="run-card__title">{runTitle(run)}</strong>
                     <span className="run-card__meta">
-                      {pluralize(run.totalDisks, 'disk')} · {formatBytes(run.totalBytes)}
+                      {run.kind === 'host'
+                        ? `${pluralize(run.totalDisks, 'disk')} on shared storage`
+                        : `${pluralize(run.totalDisks, 'disk')} · ${formatBytes(run.totalBytes)}`}
                     </span>
                     <span className="run-card__progress">
                       <Meter value={runProgress(run)} tone={runTone(run)} size="sm" label="Run progress" />
                       <small>
-                        {complete}/{run.totalDisks}
+                        {complete}/{run.jobs.length}
                       </small>
                     </span>
                   </button>
@@ -253,10 +312,10 @@ export function MigrationsPage({
               <>
                 <header className="run-detail__head">
                   <div>
-                    <span className="eyebrow">Run · {shortId(selected.id)}</span>
-                    <h2>
-                      {pluralize(selected.vmCount, 'VM')} → {selected.targetStorage}
-                    </h2>
+                    <span className="eyebrow">
+                      {selected.kind === 'host' ? 'Host migration' : 'Storage move'} · Run · {shortId(selected.id)}
+                    </span>
+                    <h2>{runTitle(selected)}</h2>
                   </div>
                   <div className="run-detail__actions">
                     {isActive ? (
@@ -277,7 +336,7 @@ export function MigrationsPage({
                       <button
                         type="button"
                         className="btn btn--soft"
-                        onClick={() => onPlanAgain(selected.request.vmIds)}
+                        onClick={() => onPlanAgain(selected.request.vmIds, selected.kind)}
                       >
                         <RotateCcw size={14} />
                         Plan again
@@ -307,36 +366,63 @@ export function MigrationsPage({
                         : 'Not started'}
                     </b>
                   </div>
-                  <div>
-                    <span>Source disks</span>
-                    <b>{selected.request.deleteSource ? 'Delete after copy' : 'Kept as unused'}</b>
-                  </div>
-                  <div>
-                    <span>Format</span>
-                    <b>{diskFormatLabel(selected.request.format)}</b>
-                  </div>
-                  <div>
-                    <span>Bandwidth</span>
-                    <b>{formatBandwidth(selected.request.bwlimitMiB)}</b>
-                  </div>
+                  {selected.kind === 'storage' ? (
+                    <>
+                      <div>
+                        <span>Source disks</span>
+                        <b>{selected.request.deleteSource ? 'Delete after copy' : 'Kept as unused'}</b>
+                      </div>
+                      <div>
+                        <span>Format</span>
+                        <b>{diskFormatLabel(selected.request.format)}</b>
+                      </div>
+                      <div>
+                        <span>Bandwidth</span>
+                        <b>{formatBandwidth(selected.request.bwlimitMiB)}</b>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div>
+                        <span>Target node</span>
+                        <b>{selected.targetNode}</b>
+                      </div>
+                      <div>
+                        <span>Disks</span>
+                        <b>{pluralize(selected.totalDisks, 'disk')} on shared storage</b>
+                      </div>
+                      <div>
+                        <span>Bandwidth</span>
+                        <b>{formatBandwidth(selected.request.bwlimitMiB)}</b>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 {isActive && (
                   <div className={`notice ${selected.cancelRequested ? 'notice--warn' : 'notice--info'}`}>
-                    {selected.cancelRequested ? <LoaderCircle size={16} className="spin" /> : <LoaderCircle size={16} className="spin" />}
+                    <LoaderCircle size={16} className="spin" />
                     <div>
                       <strong>
                         {selected.cancelRequested
                           ? 'Stopping the run…'
                           : selected.status === 'queued'
                             ? 'Run queued.'
-                            : 'Move in progress.'}
+                            : selected.kind === 'host'
+                              ? 'Migration in progress.'
+                              : 'Move in progress.'}
                       </strong>{' '}
                       {selected.cancelRequested
-                        ? 'Dashmox is cancelling the active Proxmox task. Remaining disks will be skipped.'
+                        ? selected.kind === 'host'
+                          ? 'Dashmox is cancelling the active Proxmox migration task. Remaining VMs will be skipped.'
+                          : 'Dashmox is cancelling the active Proxmox task. Remaining disks will be skipped.'
                         : selected.status === 'queued'
-                          ? 'Dashmox is preparing the first disk move.'
-                          : 'Disks move one at a time. You can leave this page; the run continues on the Dashmox server.'}
+                          ? selected.kind === 'host'
+                            ? 'Dashmox is preparing the first VM migration.'
+                            : 'Dashmox is preparing the first disk move.'
+                          : selected.kind === 'host'
+                            ? 'VMs migrate one at a time. You can leave this page; the run continues on the Dashmox server.'
+                            : 'Disks move one at a time. You can leave this page; the run continues on the Dashmox server.'}
                     </div>
                   </div>
                 )}
@@ -345,13 +431,25 @@ export function MigrationsPage({
                   <div className="notice notice--ok">
                     <CheckCircle2 size={16} />
                     <div>
-                      <strong>All disks arrived safely.</strong>{' '}
-                      {selected.request.deleteSource
-                        ? 'Source volumes were deleted after each verified copy.'
-                        : 'Source volumes were kept on their old storage as unused disks.'}
-                      {selected.skippedDisks > 0
-                        ? ` ${pluralize(selected.skippedDisks, 'disk')} were already on the target.`
-                        : ''}
+                      {selected.kind === 'host' ? (
+                        <>
+                          <strong>All VMs arrived on {selected.targetNode}.</strong> VM configurations and live memory
+                          moved; shared disks stayed on shared storage.
+                          {selected.skippedVms > 0
+                            ? ` ${pluralize(selected.skippedVms, 'VM')} ${selected.skippedVms === 1 ? 'was' : 'were'} already on the target node.`
+                            : ''}
+                        </>
+                      ) : (
+                        <>
+                          <strong>All disks arrived safely.</strong>{' '}
+                          {selected.request.deleteSource
+                            ? 'Source volumes were deleted after each verified copy.'
+                            : 'Source volumes were kept on their old storage as unused disks.'}
+                          {selected.skippedDisks > 0
+                            ? ` ${pluralize(selected.skippedDisks, 'disk')} were already on the target.`
+                            : ''}
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
@@ -360,8 +458,13 @@ export function MigrationsPage({
                   <div className="notice notice--danger">
                     <AlertOctagon size={16} />
                     <div>
-                      <strong>Run stopped on a failure.</strong> {selected.error ?? 'One or more disks failed to move.'}{' '}
-                      Any remaining disks were skipped. Check the VM and disk in Proxmox, then plan again.
+                      <strong>Run stopped on a failure.</strong>{' '}
+                      {selected.error ??
+                        (selected.kind === 'host'
+                          ? 'One or more VMs failed to migrate.'
+                          : 'One or more disks failed to move.')}{' '}
+                      Any remaining {unitSingular === 'VM' ? 'VMs were' : 'disks were'} skipped. Check Proxmox, then
+                      plan again.
                     </div>
                   </div>
                 )}
@@ -370,8 +473,17 @@ export function MigrationsPage({
                   <div className="notice notice--warn">
                     <AlertTriangle size={16} />
                     <div>
-                      <strong>Run stopped before all disks moved.</strong> Disks that finished stay on the target.
-                      Remaining disks were skipped or cancelled.
+                      {selected.kind === 'host' ? (
+                        <>
+                          <strong>Run stopped before all VMs migrated.</strong> VMs that finished stay on the target
+                          node. Remaining VMs were skipped or cancelled.
+                        </>
+                      ) : (
+                        <>
+                          <strong>Run stopped before all disks moved.</strong> Disks that finished stay on the target.
+                          Remaining disks were skipped or cancelled.
+                        </>
+                      )}
                     </div>
                   </div>
                 )}
@@ -394,7 +506,7 @@ export function MigrationsPage({
                   <div className="run-progress__head">
                     <span>Overall progress</span>
                     <strong>
-                      {completedCount} / {pluralize(selected.totalDisks, 'disk')} complete
+                      {completedCount} / {pluralize(selected.jobs.length, unitSingular)} complete
                     </strong>
                   </div>
                   <Meter
@@ -411,7 +523,7 @@ export function MigrationsPage({
                     {movingCount > 0 && (
                       <span>
                         <i className="legend-dot legend-dot--accent" />
-                        {movingCount} moving
+                        {movingCount} {selected.kind === 'host' ? 'migrating' : 'moving'}
                       </span>
                     )}
                     {failedJobs > 0 && (
@@ -435,26 +547,25 @@ export function MigrationsPage({
                   </div>
                 </div>
 
-                <div className="job-groups">
-                  {jobGroups.map((group) => (
-                    <section className="job-group" key={group.vmid}>
-                      <header className="job-group__head">
-                        <div className="job-group__id">
-                          <span className="job-group__avatar">{group.vmName.slice(0, 2).toUpperCase()}</span>
-                          <div>
-                            <strong>{group.vmName}</strong>
-                            <span>
-                              VM {group.vmid} · {group.node}
-                            </span>
+                {selected.kind === 'storage' ? (
+                  <div className="job-groups">
+                    {buildJobGroups(selected).map((group) => (
+                      <section className="job-group" key={group.vmid}>
+                        <header className="job-group__head">
+                          <div className="job-group__id">
+                            <span className="job-group__avatar">{group.vmName.slice(0, 2).toUpperCase()}</span>
+                            <div>
+                              <strong>{group.vmName}</strong>
+                              <span>
+                                VM {group.vmid} · {group.node}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                        <span className="job-group__count">{pluralize(group.jobs.length, 'disk')}</span>
-                      </header>
+                          <span className="job-group__count">{pluralize(group.jobs.length, 'disk')}</span>
+                        </header>
 
-                      <div className="job-rows">
-                        {group.jobs.map((job) => {
-                          const foot = jobFootMessage(job);
-                          return (
+                        <div className="job-rows">
+                          {group.jobs.map((job) => (
                             <div key={job.id} className={`job-row job-row--${job.status}`}>
                               <div className="job-row__main">
                                 <div className="job-row__key">
@@ -480,42 +591,71 @@ export function MigrationsPage({
                                 />
                               )}
 
-                              {(foot.text || job.upid) && (
-                                <div className="job-row__foot">
-                                  {foot.text && (
-                                    <span
-                                      className={
-                                        foot.tone === 'danger'
-                                          ? 'text-danger'
-                                          : foot.tone === 'warn'
-                                            ? 'text-warn'
-                                            : undefined
-                                      }
-                                    >
-                                      {foot.text}
-                                    </span>
-                                  )}
-                                  {job.upid && (
-                                    <span className="job-row__upid" title={job.upid}>
-                                      UPID {shortId(job.upid.replace(/^UPID:/, ''))}
-                                    </span>
-                                  )}
-                                </div>
-                              )}
-
-                              {job.log && (
-                                <details className="job-log">
-                                  <summary>Show task log</summary>
-                                  <pre>{job.log}</pre>
-                                </details>
-                              )}
+                              <JobFoot job={job} kind="storage" />
+                              <JobLog job={job} />
                             </div>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  ))}
-                </div>
+                          ))}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="job-groups">
+                    {selected.jobs.map((job) => (
+                      <section className="job-group" key={job.id}>
+                        <header className="job-group__head">
+                          <div className="job-group__id">
+                            <span className="job-group__avatar">{job.vmName.slice(0, 2).toUpperCase()}</span>
+                            <div>
+                              <strong>{job.vmName}</strong>
+                              <span>
+                                VM {job.vmid} · {job.vmStatus}
+                              </span>
+                            </div>
+                          </div>
+                          <span className="job-group__count">
+                            {pluralize(job.diskCount, 'disk')}
+                            {job.totalBytes > 0 ? ` · ${formatBytes(job.totalBytes)}` : ''}
+                          </span>
+                        </header>
+
+                        <div className="job-rows">
+                          <div className={`job-row job-row--${job.status}`}>
+                            <div className="job-row__main">
+                              <div className="job-row__key">
+                                <span className="mono-chip">{job.sourceNode}</span>
+                                <ArrowRight size={13} />
+                                <strong className="host-node-target">{job.targetNode}</strong>
+                              </div>
+                              <div className="job-row__route">
+                                <span>
+                                  {job.diskCount > 0
+                                    ? `Shared storage: ${job.sharedStorages.join(', ')}`
+                                    : 'No disks'}
+                                </span>
+                              </div>
+                              <span className="job-row__size">{formatBytes(job.totalBytes)}</span>
+                              <StatusPill status={job.status} pulse={job.status === 'running'} />
+                            </div>
+
+                            {job.status === 'running' && (
+                              <Meter
+                                value={job.progress !== null ? job.progress / 100 : 0}
+                                tone="accent"
+                                size="sm"
+                                indeterminate={job.progress === null}
+                                label={`${job.vmName} migration progress`}
+                              />
+                            )}
+
+                            <JobFoot job={job} kind="host" />
+                            <JobLog job={job} />
+                          </div>
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                )}
 
                 <div className="run-detail__foot">
                   <Info size={14} />
@@ -535,8 +675,12 @@ export function MigrationsPage({
         open={confirmCancelOpen}
         danger
         busy={cancelling}
-        title="Stop this storage move?"
-        body="Dashmox cancels the active disk copy and skips every disk that has not started. Disks that already finished stay on the target storage. Check Proxmox for any partial volume left by the cancelled task."
+        title={selected?.kind === 'host' ? 'Stop this host migration?' : 'Stop this storage move?'}
+        body={
+          selected?.kind === 'host'
+            ? 'Dashmox cancels the active VM migration and skips every VM that has not started. VMs that already finished stay on the target node. Check Proxmox for any task left behind by the stopped migration.'
+            : 'Dashmox cancels the active disk copy and skips every disk that has not started. Disks that already finished stay on the target storage. Check Proxmox for any partial volume left by the cancelled task.'
+        }
         confirmLabel="Stop run"
         cancelLabel="Keep running"
         onCancel={() => {

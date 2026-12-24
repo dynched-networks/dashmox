@@ -17,8 +17,12 @@ import {
 } from 'lucide-react';
 import type {
   DiskFormat,
+  HostMigrationPlan,
+  HostPlanVm,
+  MigrationKind,
   MigrationPlan,
   MigrationRun,
+  NodeInfo,
   Overview,
   PlanRequest,
   PlanVm,
@@ -26,7 +30,14 @@ import type {
   VmInfo,
 } from '../../shared/types';
 import { ApiRequestError, api } from '../api';
-import { diskFormatLabel, formatBytes, formatPercent, pluralize, storageTypeLabel } from '../lib/format';
+import {
+  diskFormatLabel,
+  formatBandwidth,
+  formatBytes,
+  formatPercent,
+  pluralize,
+  storageTypeLabel,
+} from '../lib/format';
 import type { VmGroup } from '../lib/groups';
 import { Meter, usageTone } from './Meter';
 import { Modal } from './Modal';
@@ -36,15 +47,22 @@ type Step = 1 | 2 | 3;
 
 interface MigrationWizardProps {
   initialVmIds: number[];
+  initialKind?: MigrationKind;
   overview: Overview;
   groups: VmGroup[];
   onClose: () => void;
   onStarted: (run: MigrationRun) => void;
 }
 
-const STEPS: Array<{ id: Step; title: string; hint: string }> = [
+const STORAGE_STEPS: Array<{ id: Step; title: string; hint: string }> = [
   { id: 1, title: 'Sources', hint: 'Pick VMs or a group' },
   { id: 2, title: 'Target', hint: 'Choose storage and options' },
+  { id: 3, title: 'Review', hint: 'Check the plan and run' },
+];
+
+const HOST_STEPS: Array<{ id: Step; title: string; hint: string }> = [
+  { id: 1, title: 'Sources', hint: 'Pick VMs or a group' },
+  { id: 2, title: 'Target host', hint: 'Choose the destination node' },
   { id: 3, title: 'Review', hint: 'Check the plan and run' },
 ];
 
@@ -60,6 +78,19 @@ function storageIssueForNodes(storage: StorageInfo, nodes: string[]): string | n
   if (issues.length === 0) return null;
   const unique = [...new Set(issues)];
   return unique.slice(0, 2).join(', ') + (unique.length > 2 ? ` +${unique.length - 2} more` : '');
+}
+
+function hostNodeIssue(node: NodeInfo, selectedVms: VmInfo[]): string | null {
+  if (node.status === 'offline') return 'Node is offline';
+  if (node.status !== 'online') return 'Node status is unknown';
+  if (selectedVms.length > 0 && selectedVms.every((vm) => vm.node === node.node)) {
+    return 'All selected VMs are already on this node';
+  }
+  return null;
+}
+
+function isLiveVm(vm: { status: string }): boolean {
+  return vm.status === 'running' || vm.status === 'paused';
 }
 
 function ReviewVm({ vm }: { vm: PlanVm }) {
@@ -110,7 +141,77 @@ function ReviewVm({ vm }: { vm: PlanVm }) {
   );
 }
 
-export function MigrationWizard({ initialVmIds, overview, groups, onClose, onStarted }: MigrationWizardProps) {
+function ReviewHostVm({ vm, targetNode }: { vm: HostPlanVm; targetNode: string }) {
+  const route = vm.node && vm.node !== targetNode ? `${vm.node} → ${targetNode}` : vm.node || 'no node';
+  const kindLabel = vm.template ? 'template' : vm.type === 'lxc' ? 'container' : vm.status;
+  return (
+    <article
+      className={`plan-vm ${vm.blockers.length > 0 ? 'has-blocker' : ''} ${vm.action === 'skip' ? 'is-skip' : ''}`}
+    >
+      <header className="plan-vm__head">
+        <div className="plan-vm__id">
+          <span className="plan-vm__avatar">{vm.name.slice(0, 2).toUpperCase()}</span>
+          <div>
+            <strong>{vm.name}</strong>
+            <span>
+              VM {vm.vmid} · {kindLabel} · {route}
+            </span>
+          </div>
+        </div>
+        <span className="plan-vm__count">
+          {vm.action === 'skip'
+            ? 'Already here'
+            : vm.disks.length > 0
+              ? `${pluralize(vm.disks.length, 'disk')} · ${formatBytes(vm.totalBytes)}`
+              : 'No disks'}
+        </span>
+      </header>
+      {vm.action === 'skip' ? (
+        <p className="plan-vm__skip">
+          <Check size={14} />
+          {vm.reason}
+        </p>
+      ) : (
+        vm.disks.length > 0 && (
+          <div className="plan-disks">
+            {vm.disks.map((disk) => {
+              const tone = disk.shared === true ? 'ok' : disk.shared === false ? 'danger' : 'muted';
+              const tag = disk.shared === true ? 'shared' : disk.shared === false ? 'node-local' : 'unverified';
+              return (
+                <div key={disk.key} className={`plan-disk plan-disk--host ${disk.shared === false ? 'is-bad' : ''}`}>
+                  <div className="plan-disk__key">
+                    <span className="mono-chip">{disk.key}</span>
+                    {disk.unused && <span className="tiny-tag">unused</span>}
+                  </div>
+                  <div className="plan-disk__route">
+                    <strong>{disk.sourceStorage}</strong>
+                    <span className={`share-tag share-tag--${tone}`}>{tag}</span>
+                  </div>
+                  <span className="plan-disk__size">{formatBytes(disk.sizeBytes)}</span>
+                </div>
+              );
+            })}
+          </div>
+        )
+      )}
+      {vm.blockers.map((blocker) => (
+        <p key={blocker} className="plan-vm__blocker">
+          <AlertOctagon size={14} />
+          {blocker}
+        </p>
+      ))}
+    </article>
+  );
+}
+
+export function MigrationWizard({
+  initialVmIds,
+  initialKind = 'storage',
+  overview,
+  groups,
+  onClose,
+  onStarted,
+}: MigrationWizardProps) {
   const selectable = useMemo(
     () => overview.vms.filter((vm) => vm.type === 'qemu' && !vm.template).sort((a, b) => a.vmid - b.vmid),
     [overview.vms],
@@ -120,15 +221,18 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
     return initialVmIds.filter((id) => allowed.has(id));
   }, [initialVmIds, selectable]);
 
+  const [kind, setKind] = useState<MigrationKind>(initialKind);
   const [step, setStep] = useState<Step>(1);
   const [selected, setSelected] = useState<Set<number>>(() => new Set(initialSelection));
   const [search, setSearch] = useState('');
   const [targetStorage, setTargetStorage] = useState('');
+  const [targetNode, setTargetNode] = useState('');
   const [deleteSource, setDeleteSource] = useState(true);
   const [format, setFormat] = useState<DiskFormat>('auto');
   const [bwlimit, setBwlimit] = useState('');
   const [planNonce, setPlanNonce] = useState(0);
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
+  const [hostPlan, setHostPlan] = useState<HostMigrationPlan | null>(null);
   const [planLoading, setPlanLoading] = useState(false);
   const [planError, setPlanError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
@@ -174,10 +278,37 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
     .map((storage) => ({ storage, issue: storageIssueForNodes(storage, selectedNodes) }))
     .sort((a, b) => Number(Boolean(a.issue)) - Number(Boolean(b.issue)) || b.storage.avail - a.storage.avail);
 
+  const nodeOptions = overview.nodes
+    .map((node) => {
+      const selectedHere = selectedVms.filter((vm) => vm.node === node.node).length;
+      return { node, selectedHere, issue: hostNodeIssue(node, selectedVms) };
+    })
+    .sort((a, b) => Number(Boolean(a.issue)) - Number(Boolean(b.issue)) || a.node.node.localeCompare(b.node.node));
+  const selectedNodeOption = nodeOptions.find((item) => item.node.node === targetNode) ?? null;
+  const targetNodeIssue = !targetNode
+    ? 'Choose an online target node'
+    : selectedNodeOption
+      ? selectedNodeOption.issue
+      : 'Node is not available';
+
   const bwNumber = Number(bwlimit);
   const bwValid = bwlimit.trim() === '' || (Number.isFinite(bwNumber) && bwNumber >= 0);
   const bwlimitMiB = bwlimit.trim() !== '' && bwValid && bwNumber > 0 ? bwNumber : null;
-  const canBuildRequest = Boolean(selectedKey && targetStorage && !targetIssue && bwValid);
+  const canBuildStorage = Boolean(selectedKey && targetStorage && !targetIssue && bwValid);
+  const canBuildHost = Boolean(selectedKey && targetNode && selectedNodeOption && !targetNodeIssue && bwValid);
+  const canBuildRequest = kind === 'host' ? canBuildHost : canBuildStorage;
+  const selectedLiveCount = selectedVms.filter(isLiveVm).length;
+  const steps = kind === 'host' ? HOST_STEPS : STORAGE_STEPS;
+
+  const changeKind = (next: MigrationKind): void => {
+    if (next === kind || starting) return;
+    setKind(next);
+    setStep(1);
+    setPlan(null);
+    setHostPlan(null);
+    setPlanError(null);
+    setPlanLoading(false);
+  };
 
   const toggleVm = (vmid: number): void => {
     setSelected((previous) => {
@@ -212,47 +343,74 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
     });
   };
 
-  const buildRequest = (): PlanRequest | null => {
-    if (!canBuildRequest || !selectedKey) return null;
-    return {
-      vmIds: selectedKey.split(',').map(Number),
-      targetStorage,
-      format,
-      deleteSource,
-      bwlimitMiB,
-    };
-  };
-
   // Build or rebuild the plan whenever the review step is entered or its inputs change.
   useEffect(() => {
     if (step !== 3) return;
-    if (!canBuildRequest || !selectedKey || !targetStorage) {
+    const vmIds = selectedKey ? selectedKey.split(',').map(Number) : [];
+    let cancelled = false;
+
+    if (kind === 'storage') {
+      if (!canBuildStorage || vmIds.length === 0 || !targetStorage) {
+        setPlan(null);
+        setHostPlan(null);
+        setPlanError('Choose a valid target storage and options before building the plan.');
+        setPlanLoading(false);
+        return;
+      }
+      const request: PlanRequest = {
+        vmIds,
+        targetStorage,
+        format,
+        deleteSource,
+        bwlimitMiB,
+      };
       setPlan(null);
-      setPlanError('Choose a valid target storage and options before building the plan.');
+      setHostPlan(null);
+      setPlanError(null);
+      setPlanLoading(true);
+      api
+        .planMigration(request)
+        .then((result) => {
+          if (!cancelled) setPlan(result);
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          if (error instanceof ApiRequestError) {
+            setPlanError(error.message);
+            if (error.plan) setPlan(error.plan);
+          } else {
+            setPlanError(error instanceof Error ? error.message : 'Could not build the plan.');
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setPlanLoading(false);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    if (!canBuildHost || vmIds.length === 0 || !targetNode) {
+      setPlan(null);
+      setHostPlan(null);
+      setPlanError('Choose a valid target node and options before building the plan.');
       setPlanLoading(false);
       return;
     }
-    const request: PlanRequest = {
-      vmIds: selectedKey.split(',').map(Number),
-      targetStorage,
-      format,
-      deleteSource,
-      bwlimitMiB,
-    };
-    let cancelled = false;
     setPlan(null);
+    setHostPlan(null);
     setPlanError(null);
     setPlanLoading(true);
     api
-      .planMigration(request)
+      .planHostMigration({ vmIds, targetNode, bwlimitMiB })
       .then((result) => {
-        if (!cancelled) setPlan(result);
+        if (!cancelled) setHostPlan(result);
       })
       .catch((error: unknown) => {
         if (cancelled) return;
         if (error instanceof ApiRequestError) {
           setPlanError(error.message);
-          if (error.plan) setPlan(error.plan);
+          if (error.hostPlan) setHostPlan(error.hostPlan);
         } else {
           setPlanError(error instanceof Error ? error.message : 'Could not build the plan.');
         }
@@ -263,24 +421,52 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
     return () => {
       cancelled = true;
     };
-  }, [step, planNonce, selectedKey, targetStorage, format, deleteSource, bwlimitMiB, canBuildRequest]);
+  }, [
+    step,
+    kind,
+    planNonce,
+    selectedKey,
+    targetStorage,
+    targetNode,
+    format,
+    deleteSource,
+    bwlimitMiB,
+    canBuildStorage,
+    canBuildHost,
+  ]);
 
   const handleClose = (): void => {
     if (!starting) onClose();
   };
 
   const startMigration = async (): Promise<void> => {
-    const request = buildRequest();
-    if (!request || !plan?.canStart || starting) return;
+    if (starting || !canBuildRequest) return;
+    const vmIds = selectedKey ? selectedKey.split(',').map(Number) : [];
+    if (vmIds.length === 0) return;
+
+    let storageRequest: PlanRequest | null = null;
+    let hostRequest: { vmIds: number[]; targetNode: string; bwlimitMiB: number | null } | null = null;
+    if (kind === 'storage') {
+      if (!plan?.canStart || !targetStorage) return;
+      storageRequest = { vmIds, targetStorage, format, deleteSource, bwlimitMiB };
+    } else {
+      if (!hostPlan?.canStart || !targetNode) return;
+      hostRequest = { vmIds, targetNode, bwlimitMiB };
+    }
+
     setStarting(true);
     setPlanError(null);
     try {
-      const run = await api.startMigration(request);
+      const run =
+        kind === 'storage'
+          ? await api.startMigration(storageRequest!)
+          : await api.startHostMigration(hostRequest!);
       onStarted(run);
     } catch (error: unknown) {
       if (error instanceof ApiRequestError) {
         setPlanError(error.message);
         if (error.plan) setPlan(error.plan);
+        if (error.hostPlan) setHostPlan(error.hostPlan);
       } else {
         setPlanError(error instanceof Error ? error.message : 'Could not start the migration.');
       }
@@ -299,16 +485,41 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
   const movingVmCount = plan ? plan.vms.filter((vm) => vm.disks.some((disk) => disk.action === 'move')).length : 0;
 
   return (
-    <Modal open onClose={handleClose} className="wizard" label="New storage move">
+    <Modal open onClose={handleClose} className="wizard" label="New migration">
       <div className="wizard__shell">
         <aside className="wizard__rail">
           <div className="wizard__rail-head">
-            <span className="eyebrow">Storage move</span>
-            <h2>Move disks by workload</h2>
+            <span className="eyebrow">Migration</span>
+            <h2>{kind === 'host' ? 'Move VMs between hosts' : 'Move disks by workload'}</h2>
+          </div>
+
+          <div className="wizard-kind" role="group" aria-label="Migration type">
+            <button
+              type="button"
+              className={kind === 'storage' ? 'is-active' : ''}
+              onClick={() => changeKind('storage')}
+              aria-pressed={kind === 'storage'}
+              disabled={starting}
+              title="Move VM disks to another storage"
+            >
+              <HardDrive size={14} />
+              Storage move
+            </button>
+            <button
+              type="button"
+              className={kind === 'host' ? 'is-active' : ''}
+              onClick={() => changeKind('host')}
+              aria-pressed={kind === 'host'}
+              disabled={starting}
+              title="Migrate VMs to another node"
+            >
+              <Server size={14} />
+              Host migration
+            </button>
           </div>
 
           <ol className="wizard-steps">
-            {STEPS.map((item) => {
+            {steps.map((item) => {
               const active = step === item.id;
               const done = step > item.id;
               const visitable = canVisitStep(item.id);
@@ -341,18 +552,37 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
                 <dt>Sources</dt>
                 <dd>{selectedVms.length > 0 ? pluralize(selectedVms.length, 'VM') : 'None yet'}</dd>
               </div>
-              <div>
-                <dt>Target</dt>
-                <dd>{targetStorage || 'Not chosen'}</dd>
-              </div>
-              <div>
-                <dt>Source disks</dt>
-                <dd>{deleteSource ? 'Delete after copy' : 'Keep as unused'}</dd>
-              </div>
-              <div>
-                <dt>Format</dt>
-                <dd>{diskFormatLabel(format)}</dd>
-              </div>
+              {kind === 'storage' ? (
+                <>
+                  <div>
+                    <dt>Target</dt>
+                    <dd>{targetStorage || 'Not chosen'}</dd>
+                  </div>
+                  <div>
+                    <dt>Source disks</dt>
+                    <dd>{deleteSource ? 'Delete after copy' : 'Keep as unused'}</dd>
+                  </div>
+                  <div>
+                    <dt>Format</dt>
+                    <dd>{diskFormatLabel(format)}</dd>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div>
+                    <dt>Target node</dt>
+                    <dd>{targetNode || 'Not chosen'}</dd>
+                  </div>
+                  <div>
+                    <dt>Disks</dt>
+                    <dd>Shared storage only</dd>
+                  </div>
+                  <div>
+                    <dt>Bandwidth</dt>
+                    <dd>{formatBandwidth(bwlimitMiB)}</dd>
+                  </div>
+                </>
+              )}
             </dl>
           </div>
 
@@ -372,7 +602,7 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
             className="icon-btn wizard__close"
             onClick={handleClose}
             disabled={starting}
-            aria-label="Close storage move wizard"
+            aria-label="Close migration wizard"
           >
             <X size={18} />
           </button>
@@ -384,7 +614,7 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
                   <span className="eyebrow">Step 1 · Sources</span>
                   <h2>What should move?</h2>
                   <p>
-                    Pick individual VMs, or start from a saved workload group. Disks already on the target storage are skipped
+                    Pick individual VMs, or start from a saved workload group. Anything already on the target is skipped
                     automatically.
                   </p>
                 </header>
@@ -470,12 +700,12 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
                       })
                     )}
                   </div>
-                  <p className="field-hint">Containers and templates are not listed. Storage moves currently support QEMU VMs only.</p>
+                  <p className="field-hint">Containers and templates are not listed. Dashmox migrations currently support QEMU VMs only.</p>
                 </div>
               </>
             )}
 
-            {step === 2 && (
+            {step === 2 && kind === 'storage' && (
               <>
                 <header className="step-head">
                   <span className="eyebrow">Step 2 · Target</span>
@@ -640,6 +870,167 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
               </>
             )}
 
+            {step === 2 && kind === 'host' && (
+              <>
+                <header className="step-head">
+                  <span className="eyebrow">Step 2 · Target host</span>
+                  <h2>Which node should host them?</h2>
+                  <p>Choose an online node. VMs already on that node are skipped, and every disk must use shared storage.</p>
+                </header>
+
+                <div className="wizard-block">
+                  <div className="wizard-block__head">
+                    <h3>
+                      <Server size={15} />
+                      Target node
+                    </h3>
+                    <span>
+                      {selectedVms.length > 0
+                        ? `${pluralize(selectedVms.length, 'VM')} · ${pluralize(selectedNodes.length, 'source node')}`
+                        : 'No VMs selected'}
+                    </span>
+                  </div>
+                  <div className="target-grid">
+                    {nodeOptions.map(({ node, issue, selectedHere }) => {
+                      const active = targetNode === node.node;
+                      const memFraction = node.maxmem > 0 ? node.mem / node.maxmem : 0;
+                      const cpuFraction = node.cpu ?? 0;
+                      return (
+                        <button
+                          key={node.node}
+                          type="button"
+                          disabled={Boolean(issue)}
+                          className={`target-card ${active ? 'is-active' : ''} ${issue ? 'is-disabled' : ''}`}
+                          onClick={() => setTargetNode(node.node)}
+                          aria-pressed={active}
+                        >
+                          <span className="target-card__top">
+                            <span className="target-card__name">
+                              <strong>{node.node}</strong>
+                              <span>
+                                {node.status === 'online' ? 'Online' : node.status === 'offline' ? 'Offline' : 'Status unknown'} ·{' '}
+                                {node.runningGuests}/{node.guests} guests up · {node.maxcpu} cores
+                              </span>
+                            </span>
+                            <span className="target-card__radio">{active && <Check size={14} />}</span>
+                          </span>
+                          <div className="node-card__bars">
+                            <span>
+                              <small>CPU</small>
+                              <Meter value={cpuFraction} tone={usageTone(cpuFraction)} size="sm" label={`${node.node} CPU`} />
+                            </span>
+                            <span>
+                              <small>Memory</small>
+                              <Meter
+                                value={memFraction}
+                                tone={usageTone(memFraction)}
+                                size="sm"
+                                label={`${node.node} memory`}
+                              />
+                            </span>
+                          </div>
+                          <span className="target-card__meta">
+                            <span>
+                              <b>{node.cpu !== null ? formatPercent(node.cpu) : '—'}</b> CPU
+                            </span>
+                            <span>
+                              <b>{formatBytes(node.mem)}</b> used of {formatBytes(node.maxmem)}
+                            </span>
+                          </span>
+                          {selectedHere > 0 && !issue && (
+                            <span className="target-card__note">
+                              {selectedHere === selectedVms.length
+                                ? 'All selected VMs are here'
+                                : `${selectedHere} of ${selectedVms.length} selected VMs already here · skipped`}
+                            </span>
+                          )}
+                          {issue && (
+                            <span className="target-card__issue">
+                              <AlertTriangle size={13} />
+                              {issue}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                    {nodeOptions.length === 0 && <div className="mini-empty">No cluster nodes are available.</div>}
+                  </div>
+                  {targetNode && targetNodeIssue && (
+                    <div className="notice notice--danger">
+                      <AlertOctagon size={16} />
+                      <div>
+                        <strong>Pick another target node.</strong> {targetNode} cannot be used for this selection:{' '}
+                        {targetNodeIssue.charAt(0).toLowerCase() + targetNodeIssue.slice(1)}.
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="wizard-block">
+                  <div className="wizard-block__head">
+                    <h3>Move options</h3>
+                    <span>Applied to every VM in this plan</span>
+                  </div>
+                  <div className="option-grid">
+                    <div className="field">
+                      <label htmlFor="bwlimit-host">Bandwidth cap</label>
+                      <div className="input-affix">
+                        <input
+                          id="bwlimit-host"
+                          className="input"
+                          type="number"
+                          min={0}
+                          step={1}
+                          inputMode="numeric"
+                          placeholder="Unlimited"
+                          value={bwlimit}
+                          onChange={(event) => setBwlimit(event.target.value)}
+                          aria-invalid={!bwValid}
+                        />
+                        <span>MiB/s</span>
+                      </div>
+                      {bwValid ? (
+                        <p className="field-hint">Blank or 0 means no explicit limit.</p>
+                      ) : (
+                        <p className="field-error">Enter zero or a positive number.</p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="notice notice--info">
+                  <Info size={16} />
+                  <div>
+                    <strong>Shared storage is required.</strong> Every disk on the selected VMs must be on shared storage, and
+                    the target node must be able to use that storage. Dashmox blocks the plan if a VM has a disk on node-local
+                    storage.
+                  </div>
+                </div>
+
+                {selectedVms.length > 0 && (
+                  <div className="notice notice--info">
+                    <Info size={16} />
+                    <div>
+                      {selectedLiveCount > 0 ? (
+                        <>
+                          <strong>{pluralize(selectedLiveCount, 'running VM')} will migrate live.</strong> Proxmox copies memory
+                          while the VM stays online. Expect a short network pause and extra load on both nodes.
+                          {selectedVms.length > selectedLiveCount
+                            ? ` ${pluralize(selectedVms.length - selectedLiveCount, 'stopped VM')} will migrate offline.`
+                            : ''}
+                        </>
+                      ) : (
+                        <>
+                          <strong>Stopped VMs migrate offline.</strong> Proxmox moves the VM configuration to the target node.
+                          Shared disks stay in place.
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
             {step === 3 && (
               <>
                 <header className="step-head">
@@ -648,12 +1039,12 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
                   <p>Dashmox re-reads the cluster when you open this step and again when you press start.</p>
                 </header>
 
-                {planLoading && !plan && (
+                {planLoading && !plan && !hostPlan && (
                   <div className="plan-loading">
                     <LoaderCircle size={22} className="spin" />
                     <div>
-                      <strong>Checking storage, space, and disks…</strong>
-                      <span>Reading fresh VM configurations for {pluralize(selectedVms.length, 'VM')}.</span>
+                      <strong>{kind === 'host' ? 'Checking nodes, shared storage, and disks…' : 'Checking storage, space, and disks…'}</strong>
+                      <span>Reading fresh cluster facts for {pluralize(selectedVms.length, 'VM')}.</span>
                     </div>
                   </div>
                 )}
@@ -667,7 +1058,7 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
                   </div>
                 )}
 
-                {plan && (
+                {kind === 'storage' && plan && (
                   <>
                     <div className={`verdict ${plan.canStart ? 'verdict--ok' : 'verdict--blocked'}`}>
                       <span className="verdict__icon">
@@ -742,14 +1133,113 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
                         <span>
                           {demo
                             ? 'Demo run: moves are simulated and update demo storage usage.'
-                            : 'Dashmox moves disks one at a time and stops at the first failure. Follow progress on the Storage moves page.'}
+                            : 'Dashmox moves disks one at a time and stops at the first failure. Follow progress on the Migrations page.'}
                         </span>
                       </div>
                     )}
                   </>
                 )}
 
-                {!planLoading && !plan && !planError && (
+                {kind === 'host' && hostPlan && (
+                  <>
+                    <div className={`verdict ${hostPlan.canStart ? 'verdict--ok' : 'verdict--blocked'}`}>
+                      <span className="verdict__icon">
+                        {hostPlan.canStart ? <CheckCircle2 size={22} /> : <AlertOctagon size={22} />}
+                      </span>
+                      <div>
+                        <strong>{hostPlan.canStart ? 'Plan is ready.' : 'Plan has blockers.'}</strong>
+                        <p>
+                          {hostPlan.canStart
+                            ? `${pluralize(hostPlan.movableVms, 'VM')} will move to ${hostPlan.targetNode}${
+                                hostPlan.skippedVms > 0
+                                  ? `, and ${pluralize(hostPlan.skippedVms, 'VM')} already there will be skipped`
+                                  : ''
+                              }.`
+                            : 'Fix the blockers below, go back to adjust the options, or rebuild the plan.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="review-stats">
+                      <div className="review-stat">
+                        <span>VMs moving</span>
+                        <strong>{hostPlan.movableVms}</strong>
+                      </div>
+                      <div className="review-stat">
+                        <span>Already on target</span>
+                        <strong>{hostPlan.skippedVms}</strong>
+                      </div>
+                      <div className="review-stat">
+                        <span>Shared disks</span>
+                        <strong>{hostPlan.totalDisks}</strong>
+                      </div>
+                      <div className="review-stat">
+                        <span>Shared data</span>
+                        <strong>{formatBytes(hostPlan.totalBytes)}</strong>
+                      </div>
+                    </div>
+
+                    {hostPlan.blockers.length > 0 && (
+                      <div className="notice notice--danger">
+                        <AlertOctagon size={16} />
+                        <div>
+                          <strong>Blockers</strong>
+                          <ul>
+                            {hostPlan.blockers.map((blocker) => (
+                              <li key={blocker}>{blocker}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+
+                    {hostPlan.warnings.length > 0 && (
+                      <div className="notice notice--warn">
+                        <AlertTriangle size={16} />
+                        <div>
+                          <strong>Warnings</strong>
+                          <ul>
+                            {hostPlan.warnings.map((warning) => (
+                              <li key={warning}>{warning}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+
+                    {hostPlan.canStart && hostPlan.liveVms > 0 && (
+                      <div className="notice notice--info">
+                        <Info size={16} />
+                        <div>
+                          <strong>
+                            {hostPlan.liveVms} of {pluralize(hostPlan.movableVms, 'VM')}{' '}
+                            {hostPlan.liveVms === 1 ? 'migrates' : 'migrate'} live.
+                          </strong>{' '}
+                          Proxmox copies memory to {hostPlan.targetNode} while the VM stays online.
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="plan-list">
+                      {hostPlan.vms.map((vm) => (
+                        <ReviewHostVm key={vm.vmid} vm={vm} targetNode={hostPlan.targetNode} />
+                      ))}
+                    </div>
+
+                    {hostPlan.canStart && (
+                      <div className="run-note">
+                        <Info size={15} />
+                        <span>
+                          {demo
+                            ? 'Demo run: host migrations are simulated and update demo VM node placement. With shared storage, Proxmox moves the VM configuration and live memory, not disk data.'
+                            : 'Dashmox migrates VMs one at a time and stops at the first failure. With shared storage, Proxmox moves the VM configuration and live memory, not disk data. Follow progress on the Migrations page.'}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {!planLoading && !(kind === 'storage' ? plan : hostPlan) && !planError && (
                   <div className="mini-empty">No plan yet. Use Rebuild plan to try again.</div>
                 )}
               </>
@@ -821,14 +1311,23 @@ export function MigrationWizard({ initialVmIds, overview, groups, onClose, onSta
                   type="button"
                   className="btn btn--primary btn--start"
                   onClick={() => void startMigration()}
-                  disabled={starting || planLoading || !plan?.canStart || !canBuildRequest}
+                  disabled={
+                    starting ||
+                    planLoading ||
+                    !(kind === 'storage' ? plan?.canStart : hostPlan?.canStart) ||
+                    !canBuildRequest
+                  }
                 >
                   {starting ? <LoaderCircle size={16} className="spin" /> : <ArrowRight size={16} />}
                   {starting
                     ? 'Starting run…'
-                    : plan && plan.movableDisks > 0
-                      ? `Start moving ${pluralize(plan.movableDisks, 'disk')}`
-                      : 'Start migration'}
+                    : kind === 'host'
+                      ? hostPlan && hostPlan.movableVms > 0
+                        ? `Migrate ${pluralize(hostPlan.movableVms, 'VM')}`
+                        : 'Start migration'
+                      : plan && plan.movableDisks > 0
+                        ? `Start moving ${pluralize(plan.movableDisks, 'disk')}`
+                        : 'Start migration'}
                 </button>
               )}
             </div>

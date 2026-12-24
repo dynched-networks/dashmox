@@ -31,10 +31,10 @@ Build the image and start the demo:
 
 ```bash
 docker build -t dashmox:0.1.0 .
-docker run --rm -p 8080:8080 -v dashmox-data:/data dashmox:0.1.0
+docker run --rm -p 34501:8080 -v dashmox-data:/data dashmox:0.1.0
 ```
 
-Open http://localhost:8080. Live-mode run history is stored in the `/data` volume; demo mode keeps runs in memory.
+Open http://localhost:34501. The app listens on port 8080 inside the container, and Docker publishes it on host port 34501. Live-mode run history is stored in the `/data` volume; demo mode keeps runs in memory.
 
 Or use Docker Compose:
 
@@ -42,6 +42,8 @@ Or use Docker Compose:
 cp .env.example .env   # optional: edit for live mode
 docker compose up --build -d
 ```
+
+Open http://localhost:34501. To use a different host port, change the left side of the port mapping (`34501` in `docker-compose.yml`, or the `-p` value in `docker run`).
 
 ## Connect a live Proxmox cluster
 
@@ -56,7 +58,7 @@ Set these environment variables (for example in `.env`, or pass them with `docke
 | `PROXMOX_USER` | — | Alternative to a token: username such as `dashmox@pve`. Use a dedicated account without 2FA. |
 | `PROXMOX_PASSWORD` | — | Password for `PROXMOX_USER`. |
 | `PROXMOX_VERIFY_TLS` | `false` | Set to `true` if Proxmox has a trusted certificate. The default accepts the self-signed certificate created by Proxmox. |
-| `PORT` | `8080` in Docker, `8787` locally | HTTP port for the API and built UI. |
+| `PORT` | `8080` in Docker, `8787` locally | Port the app listens on inside the container or on the local machine. The Docker examples publish container port `8080` on host port `34501`. |
 | `DATA_DIR` | `./data` locally, `/data` in Docker | Where live run history is stored. |
 
 ### Create a Proxmox API token and role

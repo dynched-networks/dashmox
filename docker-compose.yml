@@ -3,8 +3,9 @@ services:
     build: .
     image: dashmox:0.1.0
     ports:
-      # Open http://localhost:8080. Change to "127.0.0.1:8080:8080" to keep it local-only.
-      - "8080:8080"
+      # Open http://localhost:34501. The app listens on port 8080 inside the container.
+      # Change to "127.0.0.1:34501:8080" to keep it local-only.
+      - "34501:8080"
     environment:
       PORT: 8080
       DATA_DIR: /data

@@ -1,0 +1,25 @@
+services:
+  dashmox:
+    build: .
+    image: dashmox:0.1.0
+    ports:
+      # Open http://localhost:8080. Change to "127.0.0.1:8080:8080" to keep it local-only.
+      - "8080:8080"
+    environment:
+      PORT: 8080
+      DATA_DIR: /data
+      # Demo mode is the default. For a live Proxmox connection, copy .env.example
+      # to .env, set DEMO_MODE=false, and fill in PROXMOX_* values.
+      DEMO_MODE: ${DEMO_MODE:-true}
+      PROXMOX_HOST: ${PROXMOX_HOST:-}
+      PROXMOX_TOKEN_ID: ${PROXMOX_TOKEN_ID:-}
+      PROXMOX_TOKEN_SECRET: ${PROXMOX_TOKEN_SECRET:-}
+      PROXMOX_USER: ${PROXMOX_USER:-}
+      PROXMOX_PASSWORD: ${PROXMOX_PASSWORD:-}
+      PROXMOX_VERIFY_TLS: ${PROXMOX_VERIFY_TLS:-false}
+    volumes:
+      - dashmox-data:/data
+    restart: unless-stopped
+
+volumes:
+  dashmox-data:

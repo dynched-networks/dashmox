@@ -1,0 +1,70 @@
+import { SlidersHorizontal } from 'lucide-react';
+import type { Overview } from '../../shared/types';
+import { NAV_ITEMS, type View } from '../lib/nav';
+import { LogoMark } from './Logo';
+
+interface SidebarProps {
+  view: View;
+  overview: Overview;
+  activeRuns: number;
+  onNavigate: (view: View) => void;
+  onOpenCustomize: () => void;
+}
+
+export function Sidebar({ view, overview, activeRuns, onNavigate, onOpenCustomize }: SidebarProps) {
+  const demo = overview.mode === 'demo';
+  return (
+    <aside className="sidebar">
+      <button type="button" className="brand" onClick={() => onNavigate('overview')} aria-label="Dashmox overview">
+        <LogoMark size={38} />
+        <span className="brand__text">
+          <span className="brand__name">
+            dashmox<span>.</span>
+          </span>
+          <span className="brand__sub">PVE cockpit</span>
+        </span>
+      </button>
+
+      <div className="sidebar__label">Workspace</div>
+      <nav className="nav" aria-label="Main navigation">
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const active = view === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              className={`nav__item ${active ? 'is-active' : ''}`}
+              onClick={() => onNavigate(item.id)}
+              aria-current={active ? 'page' : undefined}
+            >
+              <Icon size={18} strokeWidth={1.8} />
+              <span>{item.label}</span>
+              {item.id === 'migrations' && activeRuns > 0 && <span className="nav__badge">{activeRuns}</span>}
+            </button>
+          );
+        })}
+      </nav>
+
+      <div className="sidebar__spacer" />
+
+      <div className="sidebar__foot">
+        <div className={`cluster-chip ${demo ? 'cluster-chip--demo' : 'cluster-chip--live'}`}>
+          <div className="cluster-chip__eyebrow">
+            <span className="cluster-chip__led" />
+            <span>{demo ? 'Demo sandbox' : 'Live cluster'}</span>
+          </div>
+          <strong>{overview.clusterName}</strong>
+          <span className="cluster-chip__meta">
+            {overview.onlineNodes}/{overview.nodeCount} nodes online{demo ? ' · simulated' : ''}
+          </span>
+        </div>
+        <button type="button" className="sidebar__customize" onClick={onOpenCustomize}>
+          <SlidersHorizontal size={16} />
+          <span>Customize</span>
+          <span className="sidebar__customize-hint">Look &amp; feel</span>
+        </button>
+      </div>
+    </aside>
+  );
+}

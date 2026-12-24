@@ -1,0 +1,229 @@
+import 'dotenv/config';
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import express from 'express';
+import type { NextFunction, Request, Response } from 'express';
+import type { MigrationJob, MigrationRun } from '../shared/types.js';
+import { loadConfig, type AppConfig } from './config.js';
+import { DemoEngine } from './demo.js';
+import type { StorageEngine } from './engine.js';
+import { ApiError, ProxmoxHttpError, UpstreamError, errorMessage } from './errors.js';
+import { buildPlan, normalizePlanRequest } from './planner.js';
+import { ProxmoxClient } from './proxmox-client.js';
+import { ProxmoxEngine } from './proxmox.js';
+import { MigrationRunner } from './runner.js';
+import { RunStore } from './store.js';
+
+let config: AppConfig;
+try {
+  config = loadConfig();
+} catch (error) {
+  console.error(`Dashmox configuration error: ${errorMessage(error)}`);
+  process.exit(1);
+}
+
+function createEngine(cfg: AppConfig): StorageEngine {
+  if (cfg.mode === 'demo' || !cfg.proxmox) return new DemoEngine();
+  return new ProxmoxEngine(new ProxmoxClient(cfg.proxmox));
+}
+
+const app = express();
+const engine = createEngine(config);
+const store = new RunStore(
+  config.mode === 'live' ? path.join(config.dataDir, 'dashmox.json') : null,
+);
+const runner = new MigrationRunner(engine, store);
+
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  next();
+});
+app.use(express.json({ limit: '256kb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, mode: config.mode, time: new Date().toISOString() });
+});
+
+app.get('/api/overview', async (_req, res) => {
+  res.json(await engine.getOverview());
+});
+
+app.post('/api/migrations/plan', async (req, res) => {
+  const request = normalizePlanRequest(req.body);
+  const facts = await engine.collectPlanFacts(request.vmIds);
+  res.json(buildPlan(facts, request));
+});
+
+app.get('/api/migrations', (_req, res) => {
+  res.json(store.all());
+});
+
+app.post('/api/migrations', async (req, res) => {
+  const request = normalizePlanRequest(req.body);
+  // Always re-read cluster state and re-run every check before creating a run.
+  const facts = await engine.collectPlanFacts(request.vmIds);
+  const plan = buildPlan(facts, request);
+  if (!plan.canStart) {
+    res.status(409).json({
+      error: plan.blockers[0] ?? 'This plan has blockers and cannot start.',
+      plan,
+    });
+    return;
+  }
+
+  const jobs: MigrationJob[] = [];
+  for (const vm of plan.vms) {
+    for (const disk of vm.disks) {
+      if (disk.action !== 'move') continue;
+      jobs.push({
+        id: randomUUID(),
+        vmid: vm.vmid,
+        vmName: vm.name,
+        node: vm.node,
+        vmStatus: vm.status,
+        diskKey: disk.key,
+        sourceStorage: disk.sourceStorage,
+        targetStorage: plan.targetStorage,
+        sizeBytes: disk.sizeBytes,
+        unused: disk.unused,
+        status: 'queued',
+        progress: null,
+        message: null,
+        warning: null,
+        upid: null,
+        error: null,
+        log: null,
+        startedAt: null,
+        finishedAt: null,
+      });
+    }
+  }
+
+  const run: MigrationRun = {
+    id: randomUUID(),
+    createdAt: new Date().toISOString(),
+    startedAt: null,
+    finishedAt: null,
+    request: plan.request,
+    targetStorage: plan.targetStorage,
+    targetShared: plan.targetShared,
+    status: 'queued',
+    cancelRequested: false,
+    totalDisks: plan.movableDisks,
+    skippedDisks: plan.skippedDisks,
+    totalBytes: plan.totalBytes,
+    vmCount: new Set(jobs.map((job) => job.vmid)).size,
+    jobs,
+    warnings: plan.warnings,
+    error: null,
+  };
+
+  store.add(run);
+  runner.start(run);
+  res.status(201).json(run);
+});
+
+app.get('/api/migrations/:id', (req, res) => {
+  const run = store.get(req.params.id);
+  if (!run) throw new ApiError(404, 'Migration run not found.');
+  res.json(run);
+});
+
+app.post('/api/migrations/:id/cancel', (req, res) => {
+  const run = store.get(req.params.id);
+  if (!run) throw new ApiError(404, 'Migration run not found.');
+  if (run.status !== 'queued' && run.status !== 'running') {
+    throw new ApiError(409, 'This migration has already finished.');
+  }
+  const cancelled = runner.cancel(run);
+  if (!cancelled) {
+    if (run.status === 'queued' || run.status === 'running') {
+      throw new ApiError(409, 'This migration is starting and cannot be stopped yet. Try again in a moment.');
+    }
+    throw new ApiError(409, 'This migration has already finished.');
+  }
+  res.json(run);
+});
+
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API route not found.' });
+});
+
+// Serve the built frontend in production (single container, single port).
+const distDir = path.resolve(process.cwd(), 'dist');
+const indexHtml = path.join(distDir, 'index.html');
+if (fs.existsSync(indexHtml)) {
+  app.use(
+    express.static(distDir, {
+      index: false,
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        }
+      },
+    }),
+  );
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api')) {
+      next();
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(indexHtml);
+  });
+}
+
+app.use((_req, res) => {
+  res.status(404).json({ error: 'Not found.' });
+});
+
+// Express 5 forwards rejected async handlers here.
+app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+  if (error instanceof ApiError) {
+    res.status(error.status).json({ error: error.message });
+    return;
+  }
+  if (error instanceof SyntaxError && 'body' in error) {
+    res.status(400).json({ error: 'Request body must be valid JSON.' });
+    return;
+  }
+  if (error instanceof ProxmoxHttpError || error instanceof UpstreamError) {
+    res.status(502).json({ error: error.message });
+    return;
+  }
+  console.error(error);
+  res.status(500).json({ error: 'Unexpected server error. Check the Dashmox server log.' });
+});
+
+const server = app.listen(config.port, config.host, () => {
+  if (config.mode === 'demo') {
+    console.log(`Dashmox is running in DEMO mode (simulated cluster) on http://${config.host}:${config.port}`);
+  } else {
+    console.log(
+      `Dashmox is running in LIVE mode -> ${config.proxmox?.baseUrl} on http://${config.host}:${config.port}`,
+    );
+    if (!config.proxmox?.verifyTls) {
+      console.warn('TLS certificate verification for Proxmox is OFF (PROXMOX_VERIFY_TLS=false).');
+    }
+  }
+});
+
+server.on('error', (error) => {
+  console.error(`Dashmox server error: ${errorMessage(error)}`);
+  process.exitCode = 1;
+});
+
+function shutdown(): void {
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 3000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

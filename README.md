@@ -1,2 +1,137 @@
-# dashmox
-proxmox dashboard
+# Dashmox
+
+A customizable Proxmox VE dashboard with a focused storage management feature: move every disk for one VM or a saved group of VMs to a new storage in one operation.
+
+Dashmox is an initial proof of concept. It runs as a single Docker container and starts in a built-in demo mode, so you can try every screen before connecting a real cluster.
+
+## What it does
+
+- **Cluster overview** — quorum, nodes, CPU, memory, storage totals, workload shortcuts, and recent moves.
+- **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core".
+- **Storage** — per-datastore capacity, usage, content types, formats, and node availability.
+- **Storage moves** — a three-step wizard (Sources → Target → Review) that plans and runs all disk moves for a VM or group.
+
+## Quick start (demo)
+
+Requires Node.js 22 or newer. Demo mode uses a simulated cluster named "Northstar" with no Proxmox connection.
+
+```bash
+npm install
+npm run build
+PORT=8080 npm start
+```
+
+Open http://localhost:8080.
+
+For development with hot reload, run `npm run dev`. The API listens on port 8787 and Vite serves the UI on http://localhost:3000 with an `/api` proxy.
+
+## Run with Docker
+
+Build the image and start the demo:
+
+```bash
+docker build -t dashmox:0.1.0 .
+docker run --rm -p 8080:8080 -v dashmox-data:/data dashmox:0.1.0
+```
+
+Open http://localhost:8080. Live-mode run history is stored in the `/data` volume; demo mode keeps runs in memory.
+
+Or use Docker Compose:
+
+```bash
+cp .env.example .env   # optional: edit for live mode
+docker compose up --build -d
+```
+
+## Connect a live Proxmox cluster
+
+Set these environment variables (for example in `.env`, or pass them with `docker run -e`):
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `DEMO_MODE` | auto | `true` forces demo. `false` forces live. If unset, Dashmox uses live when `PROXMOX_HOST` is set, otherwise demo. |
+| `PROXMOX_HOST` | — | Full URL such as `https://pve.example.com:8006`, or a bare host such as `pve.example.com`. A bare host without a port defaults to `https://<host>:8006`. |
+| `PROXMOX_TOKEN_ID` | — | API token ID, for example `dashmox@pve!dashmox`. Recommended. |
+| `PROXMOX_TOKEN_SECRET` | — | API token secret. |
+| `PROXMOX_USER` | — | Alternative to a token: username such as `dashmox@pve`. Use a dedicated account without 2FA. |
+| `PROXMOX_PASSWORD` | — | Password for `PROXMOX_USER`. |
+| `PROXMOX_VERIFY_TLS` | `false` | Set to `true` if Proxmox has a trusted certificate. The default accepts the self-signed certificate created by Proxmox. |
+| `PORT` | `8080` in Docker, `8787` locally | HTTP port for the API and built UI. |
+| `DATA_DIR` | `./data` locally, `/data` in Docker | Where live run history is stored. |
+
+### Create a Proxmox API token and role
+
+1. **Datacenter → Permissions → Roles** and add a role, for example `Dashmox`, with these privileges:
+   - `Sys.Audit` — read cluster status and version
+   - `VM.Audit` — read VM configuration, disks, and snapshots
+   - `VM.Config.Disk` — move VM disks
+   - `Datastore.Audit` — read storage status
+   - `Datastore.AllocateSpace` — write to the target storage
+2. **Datacenter → Permissions → Users** and add a user, for example `dashmox@pve`, or use an existing account.
+3. **Datacenter → Permissions → API Tokens** and create a token for that user, for example `dashmox@pve!dashmox`. Save the secret; Proxmox shows it only once. Leave **Privilege Separation** unchecked so the token inherits the user's permissions, or grant the same role to the token path separately.
+4. **Datacenter → Permissions → Add → User Permission**: choose the user, path `/`, and the `Dashmox` role. If you prefer tighter scope, grant the audit privileges at `/`, and `VM.Config.Disk` on `/vms` plus `Datastore.AllocateSpace` on the target storage path.
+
+Set `PROXMOX_TOKEN_ID` to the full token ID (`user@realm!token-name`) and `PROXMOX_TOKEN_SECRET` to the secret.
+
+## How storage moves work
+
+1. **Sources** — pick one VM, several VMs, or a saved group. Groups are shortcuts stored in the browser; they do not change Proxmox.
+2. **Target** — choose a storage that accepts VM disks (`images`) and is enabled and active on every selected VM's node. Choose whether to delete source disks after each copy, pick a disk format (or Auto), and optionally set a bandwidth cap in MiB/s.
+3. **Review** — Dashmox reads fresh cluster facts and shows every disk, what will move, what will be skipped, and any blockers or warnings.
+
+When you press start, the server rebuilds the plan again from fresh facts. If anything is blocked, the run is rejected. Otherwise disks move **one at a time** for all selected VMs. The run stops at the first failed disk; later disks are marked skipped. You can stop a run while it is active — finished disks stay on the target.
+
+Safety checks in the planner:
+
+- Target storage must exist, be enabled and active, and accept `images` on each VM's node.
+- Shared storage is counted once; node-local storage is counted per node. Total copy size must fit in free space.
+- LXC containers, templates, and missing VM IDs are blocked. Storage moves support QEMU virtual machines only.
+- Snapshots are flagged. Proxmox refuses to delete a source disk when snapshots exist; with "Delete source" off, snapshots stay with the source and are not copied.
+- Unused disks are included in the plan and flagged on their own row.
+- Format support is advisory: if the target does not report the chosen format, Proxmox uses the storage's default format.
+
+## Important limitations
+
+- **Same node only.** Proxmox's `move_disk` API moves a disk to a storage available on the VM's current node. Dashmox does not migrate VMs between nodes. To move a VM's disks to storage that exists only on another node, migrate the whole VM in Proxmox first.
+- **Proof of concept security.** Dashmox has no login, user accounts, or HTTPS. Anyone who can reach the port can move disks in live mode. Put it behind a trusted network, VPN, or authenticated reverse proxy. Do not expose it to the internet.
+- **Demo resets.** Demo runs live in memory and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever.
+- **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups are stored in `localStorage` per browser and per mode.
+- **Single process, no queue.** One server process runs migrations sequentially. There is no locking across multiple container replicas.
+- **Test live mode carefully.** Validate permissions and behavior on a non-production cluster or test VMs before using it on production workloads.
+
+## API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Health check with current mode. |
+| `GET` | `/api/overview` | Cluster, node, VM, and storage summary. |
+| `POST` | `/api/migrations/plan` | Build a side-effect-free plan from fresh facts. |
+| `GET` | `/api/migrations` | List runs. |
+| `POST` | `/api/migrations` | Re-plan, then start a run. Returns `409` with the plan if blocked. |
+| `GET` | `/api/migrations/:id` | One run with disk jobs and progress. |
+| `POST` | `/api/migrations/:id/cancel` | Stop an active run. |
+
+Example plan request:
+
+```json
+{
+  "vmIds": [101, 102, 103],
+  "targetStorage": "ceph-nvme",
+  "format": "auto",
+  "deleteSource": true,
+  "bwlimitMiB": null
+}
+```
+
+## Project structure
+
+```
+server/          Express API, Proxmox client, planner, runner, demo engine
+shared/types.ts  Types shared by the API and UI
+src/             React UI, pages, components, browser-local state
+src/styles/      Hand-written CSS (themes, layout, responsive rules)
+Dockerfile       Multi-stage build for the single container
+docker-compose.yml
+```
+
+Theme options include Night ops (dark) and Daylight (light), four signal accents plus a custom color, comfortable or compact density, and a blueprint grid toggle. Open **Customize** in the sidebar or the top bar to change them.

@@ -221,22 +221,9 @@ async function bridgeConsole(
   pending: PendingConsole,
   consoles: ConsoleManager,
 ): Promise<void> {
-  let upstream: WebSocket;
-  let earlyMessages: ProxmoxWebSocketConnection['bufferedMessages'];
-  try {
-    const connection = await consoles.connect(pending);
-    upstream = connection.socket;
-    earlyMessages = connection.bufferedMessages;
-    connection.stopBuffering();
-  } catch (error) {
-    if (client.readyState === WebSocket.OPEN || client.readyState === WebSocket.CONNECTING) {
-      client.close(1011, closeReason(errorMessage(error)));
-    }
-    return;
-  }
-
-  let ready = false;
+  let upstream: WebSocket | null = null;
   let closed = false;
+  let ready = false;
   let bufferedBytes = 0;
   const clientQueue: Array<{ data: RawData; isBinary: boolean }> = [];
   let termBuffered = Buffer.alloc(0);
@@ -254,8 +241,14 @@ async function bridgeConsole(
     client.send(data, { binary: isBinary });
   };
 
+  const closeUpstream = (): void => {
+    if (upstream && (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING)) {
+      upstream.close(1000);
+    }
+  };
+
   const flushClientQueue = (): void => {
-    if (upstream.readyState !== WebSocket.OPEN) return;
+    if (!upstream || upstream.readyState !== WebSocket.OPEN) return;
     for (const item of clientQueue.splice(0)) {
       upstream.send(item.data, { binary: item.isBinary });
     }
@@ -268,15 +261,15 @@ async function bridgeConsole(
     clearOkTimer();
     if (client.readyState === WebSocket.OPEN) client.close(code, reason ? closeReason(reason) : undefined);
     else if (client.readyState === WebSocket.CONNECTING) client.terminate();
-    if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-      upstream.close(1000);
-    }
+    closeUpstream();
   };
 
+  // Attach the browser listeners before waiting for Proxmox. Browser messages that
+  // arrive during the connect are queued, and a browser close closes the upstream socket.
   client.on('message', (data, isBinary) => {
     if (closed) return;
-    if (ready) {
-      if (upstream.readyState === WebSocket.OPEN) upstream.send(data, { binary: isBinary });
+    if (ready && upstream && upstream.readyState === WebSocket.OPEN) {
+      upstream.send(data, { binary: isBinary });
       return;
     }
     const size = rawToBuffer(data).length;
@@ -292,15 +285,31 @@ async function bridgeConsole(
     if (closed) return;
     closed = true;
     clearOkTimer();
-    if (upstream.readyState === WebSocket.OPEN || upstream.readyState === WebSocket.CONNECTING) {
-      upstream.close(1000);
-    }
+    closeUpstream();
   });
 
   client.on('error', () => {
     finish(1011);
-    upstream.terminate();
+    if (upstream) upstream.terminate();
   });
+
+  let connection: ProxmoxWebSocketConnection;
+  try {
+    connection = await consoles.connect(pending);
+    connection.stopBuffering();
+  } catch (error) {
+    finish(1011, errorMessage(error));
+    return;
+  }
+  const socket = connection.socket;
+  upstream = socket;
+
+  if (closed || client.readyState !== WebSocket.OPEN) {
+    // The browser went away while Proxmox was connecting. Do not keep the upstream socket open.
+    closed = true;
+    closeUpstream();
+    return;
+  }
 
   const handleUpstreamMessage = (data: RawData, isBinary: boolean): void => {
     if (closed) return;
@@ -327,19 +336,20 @@ async function bridgeConsole(
     flushClientQueue();
     if (rest.length > 0) sendClient(rest, true);
   };
-  upstream.on('message', handleUpstreamMessage);
-  for (const message of earlyMessages) handleUpstreamMessage(message.data, message.isBinary);
 
-  upstream.on('close', () => {
+  socket.on('message', handleUpstreamMessage);
+  socket.on('close', () => {
     if (closed) return;
     closed = true;
     clearOkTimer();
     if (client.readyState === WebSocket.OPEN) client.close(1000);
   });
-
-  upstream.on('error', (error) => {
+  socket.on('error', (error) => {
     finish(1011, error.message || 'Console connection lost.');
   });
+
+  for (const message of connection.bufferedMessages) handleUpstreamMessage(message.data, message.isBinary);
+  if (closed) return;
 
   if (pending.console === 'term') {
     if (!pending.user) {
@@ -349,7 +359,7 @@ async function bridgeConsole(
     okTimer = setTimeout(() => {
       finish(1011, 'Proxmox did not answer the terminal session.');
     }, 10_000);
-    upstream.send(`${pending.user}:${pending.ticket}\n`);
+    socket.send(`${pending.user}:${pending.ticket}\n`);
   } else {
     ready = true;
     flushClientQueue();

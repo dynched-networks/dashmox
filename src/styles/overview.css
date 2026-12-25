@@ -496,22 +496,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.group-row__smart {
-  display: inline-block;
-  margin-left: 6px;
-  padding: 2px 5px;
-  border-radius: 5px;
-  border: 1px solid color-mix(in srgb, var(--group-color, var(--accent)) 42%, transparent);
-  background: color-mix(in srgb, var(--group-color, var(--accent)) 12%, transparent);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 8px;
-  font-style: normal;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  vertical-align: middle;
-}
 .group-row__copy span {
   color: var(--muted);
   font-size: 10.5px;

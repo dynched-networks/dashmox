@@ -5,8 +5,8 @@ export type GroupFilterStorageScope = 'any' | 'shared' | 'local';
 export type GroupFilterStatus = 'any' | 'running' | 'stopped' | 'paused';
 
 /**
- * Rules for a filter-based workload group. Every active rule must match.
- * Empty lists mean "no rule" for that field.
+ * Rules that narrow the VM list in the workload group editor. Every active rule must match.
+ * Empty lists mean "no rule" for that field. The filter never decides group membership; the user ticks the VMs to add.
  */
 export interface GroupFilter {
   /** Storage IDs the VM must use. */
@@ -156,19 +156,3 @@ export function filterMatchingVms(vms: VmInfo[], filter: GroupFilter, storages: 
 }
 
 /** Short labels that describe the active rules, for cards and summaries. */
-export function describeGroupFilter(filter: GroupFilter): string[] {
-  const parts: string[] = [];
-  if (filter.storages.length > 0) {
-    const names = filter.storages.join(', ');
-    if (filter.storageMode === 'all') parts.push(`Uses all of: ${names}`);
-    else if (filter.storageMode === 'none') parts.push(`Does not use: ${names}`);
-    else parts.push(`Uses any of: ${names}`);
-  }
-  if (filter.storageScope === 'shared') parts.push('Shared storage only');
-  else if (filter.storageScope === 'local') parts.push('Uses node-local storage');
-  if (filter.nodes.length > 0) parts.push(`Node: ${filter.nodes.join(', ')}`);
-  if (filter.status !== 'any') parts.push(filter.status.charAt(0).toUpperCase() + filter.status.slice(1));
-  if (filter.tags.length > 0) parts.push(`Tag: ${filter.tags.join(', ')}`);
-  if (filter.pools.length > 0) parts.push(`Pool: ${filter.pools.join(', ')}`);
-  return parts;
-}

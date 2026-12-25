@@ -311,13 +311,14 @@ export default function App() {
     return () => setUnauthorizedHandler(null);
   }, [auth, showLogin]);
 
-  // Load saved groups once the server mode is known.
+  // Load saved groups once the server mode is known. Older filter groups are
+  // converted to fixed VM lists with the current cluster data.
   const mode = overview?.mode ?? null;
   useEffect(() => {
-    if (!mode || groupsModeRef.current === mode) return;
+    if (!mode || !overview || groupsModeRef.current === mode) return;
     groupsModeRef.current = mode;
-    setGroups(loadGroups(mode));
-  }, [mode]);
+    setGroups(loadGroups(mode, overview.vms, overview.storages));
+  }, [mode, overview]);
 
   // Load node settings again when the connected cluster changes.
   const clusterName = overview?.clusterName ?? null;

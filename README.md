@@ -7,7 +7,7 @@ Dashmox is an initial proof of concept. It runs as a single Docker container and
 ## What it does
 
 - **Cluster overview** — quorum, nodes and their Proxmox versions, CPU, memory, storage totals, workload shortcuts, recent moves, and calm states for planned offline nodes. In live mode Dashmox caches each node's version for up to 5 minutes; an offline node keeps its last known version, and a node without a reported version shows `PVE unknown`.
-- **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core", either by hand or with live filters such as "uses ceph-hdd" or "shared storage only".
+- **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core". You can pick VMs by hand, or use filters such as "uses ceph-hdd" or "shared storage only" to narrow the list and tick the VMs to add.
 - **Storage** — per-datastore capacity, usage, content types, formats, and node availability.
 - **Storage moves** — a three-step wizard (Sources → Target → Review) that plans and runs all disk moves for a VM or group.
 - **Host migrations** — move several VMs to another node from the same wizard. Dashmox checks shared storage, node state, target storage access, and target memory before it allows a run.
@@ -15,12 +15,12 @@ Dashmox is an initial proof of concept. It runs as a single Docker container and
 
 ## Workload groups and filters
 
-A workload group is a saved shortcut for migrations. The group editor has two membership modes:
+A workload group is a saved shortcut for migrations. A group always keeps an exact list of VM IDs that you pick; it does not change by itself when the cluster changes. The group editor has two ways to pick VMs:
 
-- **Pick VMs** — choose an exact list of VMs. The group keeps the same VM IDs when the cluster changes.
-- **Use filters** — save rules. Dashmox recalculates the group from current cluster data, so VMs join or leave when their storage, node, state, tags, or pool changes. You can still run a storage move or host migration on the group at any time.
+- **Pick VMs** — search the list and tick the VMs to add. The group keeps the same VM IDs when the cluster changes.
+- **Use filters** — narrow the list with filter rules, then tick the VMs to add from the filtered results. The filter only helps you choose VMs; the group keeps the VMs you tick, even when the filter changes or you clear it. You can run a storage move or host migration on the group at any time.
 
-Filter rules (every active rule must match):
+Filter rules (used only to narrow the list in the editor; every active rule must match):
 
 - **Storage in use** — pick one or more storage devices and match VMs that use *any of*, *all of*, or *none of* them. "In use" counts every storage device that holds the VM's disks (including unused disks), ISO images, cloud-init disks, or other attached storage volumes. Physical host devices are not storage pools.
 - **Storage sharing** — *Shared storage only* matches VMs whose storage devices are all marked shared (useful before a host migration). *Uses node-local storage* matches VMs with at least one node-local storage.
@@ -29,7 +29,7 @@ Filter rules (every active rule must match):
 - **Tags** — VMs with at least one selected tag.
 - **Pool** — VMs in any selected pool.
 
-Containers and templates are never included in workload groups; migrations support QEMU virtual machines only. If Dashmox cannot read a VM configuration, that VM does not match storage rules and shows "storage not read" in the editor. Filter groups refresh when the overview refreshes, when you press refresh, and after a migration finishes. In live mode Dashmox caches VM storage lists for up to 30 seconds to keep large clusters responsive; storage moves made in Dashmox refresh them at once, while changes made directly in Proxmox can take up to 30 seconds to show. Saved filter values that no longer exist in the cluster stay visible in the editor so you can remove them. The demo "Data services" group uses a Pool filter.
+Containers and templates are never included in workload groups; migrations support QEMU virtual machines only. If Dashmox cannot read a VM configuration, that VM does not match storage rules and shows "storage not read" in the editor. In live mode Dashmox caches VM storage lists for up to 30 seconds to keep large clusters responsive; storage moves made in Dashmox refresh them at once, while changes made directly in Proxmox can take up to 30 seconds to show. Groups saved by older Dashmox versions with filter rules are converted once to fixed VM lists using the VMs that match at load time. If a VM's storage cannot be read at that moment and the old rules include storage, the VM joins the converted group when its other rules match, so no VM is lost. The demo "Data services" group contains VMs 106, 107, and 108.
 
 ## Node acknowledgements
 
@@ -138,7 +138,7 @@ Set `PROXMOX_TOKEN_ID` to the full token ID (`user@realm!token-name`) and `PROXM
 
 ## How storage moves work
 
-1. **Sources** — pick one VM, several VMs, or a saved group. Groups are shortcuts stored in the browser; filter groups recalculate their VMs from current cluster data. They do not change Proxmox.
+1. **Sources** — pick one VM, several VMs, or a saved group. Groups are fixed VM lists stored in the browser; they do not change Proxmox.
 2. **Target** — choose a storage that accepts VM disks (`images`) and is enabled and active on every selected VM's node. Choose whether to delete source disks after each copy, pick a disk format (or Auto), optionally set a bandwidth cap in MiB/s, and set how many VMs to move at a time (1 to 8, default 1).
 3. **Review** — Dashmox reads fresh cluster facts and shows every disk, what will move, what will be skipped, and any blockers or warnings.
 
@@ -181,7 +181,7 @@ When you press start, the server rebuilds the plan again from fresh facts and re
 - **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state, open host and guest consoles, and start storage moves or host migrations in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
 - **Demo resets.** Demo runs and node acknowledgements live in memory, and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever. Live node acknowledgements are saved to `DATA_DIR/settings.json` under the cluster name.
 - **Cluster scope uses the cluster name.** Node acknowledgements match the cluster name that Proxmox reports. Two different clusters with the same cluster name are not told apart. When Proxmox does not report a cluster name, Dashmox uses "Proxmox cluster" for all such connections.
-- **Browser-local appearance and groups.** Theme, accent color, density, scale, grid, and VM groups (including filter rules) are stored in `localStorage` per browser and per mode. Filter groups recalculate from cluster data, but the rules themselves stay in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
+- **Browser-local appearance and groups.** Theme, accent color, density, scale, grid, and VM groups are stored in `localStorage` per browser and per mode. A group keeps the VM IDs you picked in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
 - **Dashboard scale is visual zoom.** The Scale setting in Customize shrinks text, panels, and modals (default 90%). Responsive layout breakpoints still follow the browser window width, not the scaled width, so a few window sizes can wrap differently than with browser zoom. Browsers without CSS zoom stay at 100%.
 - **Single process, no queue.** One server process runs migrations, with up to 8 VMs at a time in each run. There is no locking across multiple container replicas. Two runs that include the same VM can conflict in Proxmox.
 - **Test live mode carefully.** Validate permissions and behavior on a non-production cluster or test VMs before using it on production workloads.

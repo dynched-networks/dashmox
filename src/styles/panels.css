@@ -126,15 +126,6 @@
 .check-row .vm-cell__name span.is-warn {
   color: var(--warn);
 }
-.check-row--static:hover,
-.match-row:hover {
-  background: transparent;
-}
-.match-row .check-box {
-  border-color: var(--accent-line);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
 .group-editor__mode {
   display: flex;
   flex-wrap: wrap;
@@ -261,6 +252,12 @@
 }
 .filter-preview__head {
   margin-top: 2px;
+}
+.filter-preview__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
 }
 .form-error {
   display: flex;

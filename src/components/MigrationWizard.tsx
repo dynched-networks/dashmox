@@ -308,7 +308,7 @@ export function MigrationWizard({
   const groupOptions = groups
     .map((group) => ({
       group,
-      vms: resolveGroupMembers(group, overview.vms, overview.storages),
+      vms: resolveGroupMembers(group, overview.vms),
     }))
     .filter((item) => item.vms.length > 0);
 

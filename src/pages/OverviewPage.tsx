@@ -147,9 +147,9 @@ export function OverviewPage({
   const groupsWithMembers: GroupWithMembers[] = groups
     .map((group) => ({
       ...group,
-      members: resolveGroupMembers(group, overview.vms, overview.storages),
+      members: resolveGroupMembers(group, overview.vms),
     }))
-    .filter((group) => group.members.length > 0 || group.filter !== null);
+    .filter((group) => group.members.length > 0);
   const recentRuns = runs.slice(0, 3);
 
   return (
@@ -455,10 +455,7 @@ export function OverviewPage({
                 >
                   <span className="group-row__mark" />
                   <div className="group-row__copy">
-                    <strong>
-                      {group.name}
-                      {group.filter && <em className="group-row__smart">Filter</em>}
-                    </strong>
+                    <strong>{group.name}</strong>
                     <span>
                       {pluralize(group.members.length, 'VM')} ·{' '}
                       {group.members.reduce((sum, vm) => sum + vm.maxcpu, 0)} vCPU ·{' '}
@@ -469,8 +466,6 @@ export function OverviewPage({
                     type="button"
                     className="btn btn--tiny btn--soft"
                     onClick={() => onMoveVmIds(group.members.map((vm) => vm.vmid))}
-                    disabled={group.members.length === 0}
-                    title={group.members.length === 0 ? 'No VMs match this filter right now.' : undefined}
                   >
                     Move
                     <ArrowRight size={13} />

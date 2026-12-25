@@ -6,7 +6,6 @@ import {
   cloneGroupFilter,
   filterMatchingVms,
   isFilterActive,
-  normalizeGroupFilter,
   type GroupFilter,
   type GroupFilterStatus,
   type GroupFilterStorageMode,
@@ -21,7 +20,6 @@ export interface GroupDraft {
   description: string;
   color: string;
   vmIds: number[];
-  filter: GroupFilter | null;
 }
 
 interface GroupEditorProps {
@@ -96,8 +94,8 @@ export function GroupEditor({
     setName(group?.name ?? '');
     setDescription(group?.description ?? '');
     setColor(group?.color ?? GROUP_COLORS[0]!);
-    setMode(group?.filter ? 'filter' : 'manual');
-    setFilter(group?.filter ? cloneGroupFilter(group.filter) : cloneGroupFilter(EMPTY_GROUP_FILTER));
+    setMode('manual');
+    setFilter(cloneGroupFilter(EMPTY_GROUP_FILTER));
     setSelected(new Set((group?.vmIds ?? []).filter((id) => allowed.has(id))));
     setSearch('');
     setFormError(null);
@@ -113,7 +111,7 @@ export function GroupEditor({
         if (!byName.has(storageName)) byName.set(storageName, { name: storageName, shared: null });
       }
     }
-    // Keep saved values visible so a rule for a storage that disappeared can still be removed.
+    // Keep chosen values visible so a rule for a storage that disappeared can still be removed.
     for (const storageName of filter.storages) {
       if (!byName.has(storageName)) byName.set(storageName, { name: storageName, shared: null });
     }
@@ -139,6 +137,7 @@ export function GroupEditor({
   }, [selectable, filter.pools]);
 
   const matched = useMemo(() => filterMatchingVms(selectable, filter, storages), [selectable, filter, storages]);
+  const matchedIds = useMemo(() => new Set(matched.map((vm) => vm.vmid)), [matched]);
   const filterActive = isFilterActive(filter);
 
   const visible = selectable.filter((vm) => {
@@ -151,14 +150,17 @@ export function GroupEditor({
       vm.tags.some((tag) => tag.toLowerCase().includes(query))
     );
   });
-  const allVisibleSelected = visible.length > 0 && visible.every((vm) => selected.has(vm.vmid));
+
+  const shown = mode === 'filter' ? matched : visible;
+  const allShownSelected = shown.length > 0 && shown.every((vm) => selected.has(vm.vmid));
+  const hiddenSelected =
+    mode === 'filter' && filterActive
+      ? selectable.filter((vm) => selected.has(vm.vmid) && !matchedIds.has(vm.vmid)).length
+      : 0;
 
   const changeMode = (next: MembershipMode): void => {
     if (next === mode) return;
-    if (next === 'manual' && isFilterActive(filter) && selected.size === 0) {
-      // Carry the filter result into manual selection so the user can fine-tune it.
-      setSelected(new Set(matched.map((vm) => vm.vmid)));
-    }
+    // Selections stay as they are; the other mode only changes how the list is shown.
     setMode(next);
     setFormError(null);
   };
@@ -192,11 +194,11 @@ export function GroupEditor({
     setFormError(null);
   };
 
-  const toggleAllVisible = (): void => {
+  const toggleAllShown = (): void => {
     setSelected((previous) => {
       const next = new Set(previous);
-      for (const vm of visible) {
-        if (allVisibleSelected) next.delete(vm.vmid);
+      for (const vm of shown) {
+        if (allShownSelected) next.delete(vm.vmid);
         else next.add(vm.vmid);
       }
       return next;
@@ -211,27 +213,12 @@ export function GroupEditor({
       setFormError('Give the group a name.');
       return;
     }
-    if (mode === 'filter') {
-      const normalized = normalizeGroupFilter(filter);
-      if (!isFilterActive(normalized)) {
-        setFormError('Add at least one filter rule.');
-        return;
-      }
-      onSave({
-        name: trimmed,
-        description: description.trim(),
-        color,
-        vmIds: [],
-        filter: normalized,
-      });
-      return;
-    }
     const ids = selectable.filter((vm) => selected.has(vm.vmid)).map((vm) => vm.vmid);
     if (ids.length === 0) {
       setFormError('Pick at least one VM for this group.');
       return;
     }
-    onSave({ name: trimmed, description: description.trim(), color, vmIds: ids, filter: null });
+    onSave({ name: trimmed, description: description.trim(), color, vmIds: ids });
   };
 
   const vmRowCopy = (vm: VmInfo) => (
@@ -249,7 +236,7 @@ export function GroupEditor({
         <div>
           <span className="eyebrow">Workload group</span>
           <h2>{group ? 'Edit group' : 'Group VMs by workload'}</h2>
-          <p>Groups are shortcuts for plans. Pick VMs, or save a filter that keeps the group up to date. They do not change anything in Proxmox.</p>
+          <p>Groups keep the VMs you pick. Pick VMs, or use filters to narrow the list and tick the VMs to add. They do not change anything in Proxmox.</p>
         </div>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close group editor">
           <X size={18} />
@@ -311,21 +298,15 @@ export function GroupEditor({
           <div className="field">
             <div className="group-editor__vms-head">
               <label>
-                {mode === 'filter' ? 'Group rules' : 'VMs in this group'}{' '}
-                <span className={`count-badge ${mode === 'filter' && filterActive ? 'count-badge--strong' : ''}`}>
-                  {mode === 'filter' ? `${matched.length} of ${selectable.length} match` : `${selected.size} selected`}
+                VMs in this group{' '}
+                <span className={`count-badge ${selected.size > 0 ? 'count-badge--strong' : ''}`}>
+                  {selected.size} selected
                 </span>
               </label>
-              {mode === 'manual' ? (
-                <button type="button" className="text-link" onClick={toggleAllVisible}>
-                  {allVisibleSelected ? 'Clear visible' : 'Select all visible'}
+              {shown.length > 0 && (
+                <button type="button" className="text-link" onClick={toggleAllShown}>
+                  {allShownSelected ? 'Clear shown' : 'Select all shown'}
                 </button>
-              ) : (
-                filterActive && (
-                  <button type="button" className="text-link" onClick={clearFilter}>
-                    Clear rules
-                  </button>
-                )
               )}
             </div>
 
@@ -344,51 +325,19 @@ export function GroupEditor({
                   className={mode === 'filter' ? 'is-active' : ''}
                   onClick={() => changeMode('filter')}
                   aria-pressed={mode === 'filter'}
-                  title="Save rules that keep this group up to date"
+                  title="Narrow the list, then pick VMs to add"
                 >
                   Use filters
                 </button>
               </div>
               <p className="field-hint">
                 {mode === 'filter'
-                  ? 'Filter groups update by themselves when VMs and storage change.'
+                  ? 'Filters only narrow the list. Tick the VMs below to add them to this group.'
                   : 'Pick the exact VMs to keep in this group.'}
               </p>
             </div>
 
-            {mode === 'manual' ? (
-              <>
-                <div className="search-box search-box--sm">
-                  <Search size={15} />
-                  <input
-                    value={search}
-                    onChange={(event) => setSearch(event.target.value)}
-                    placeholder="Search by name, ID, node, or tag"
-                    aria-label="Search VMs"
-                  />
-                </div>
-                <div className="vm-checklist">
-                  {visible.length === 0 ? (
-                    <div className="mini-empty">No VMs match this search.</div>
-                  ) : (
-                    visible.map((vm) => {
-                      const checked = selected.has(vm.vmid);
-                      return (
-                        <label key={vm.vmid} className={`check-row ${checked ? 'is-checked' : ''}`}>
-                          <input type="checkbox" checked={checked} onChange={() => toggleVm(vm.vmid)} />
-                          <span className="check-box">
-                            <Check size={13} />
-                          </span>
-                          {vmRowCopy(vm)}
-                          <span className="node-chip">{vm.node}</span>
-                          <StatusPill status={vm.status} />
-                        </label>
-                      );
-                    })
-                  )}
-                </div>
-              </>
-            ) : (
+            {mode === 'filter' && (
               <>
                 <div className="filter-builder">
                   <div className="filter-rule">
@@ -560,36 +509,67 @@ export function GroupEditor({
                 {!filterActive && (
                   <p className="filter-empty-note">
                     <Info size={13} />
-                    <span>No rules yet. Every VM matches this preview. Add at least one rule to save a filter group.</span>
+                    <span>No filters yet. All VMs are shown. Add rules to narrow the list, then tick the VMs to add.</span>
                   </p>
                 )}
 
                 <div className="group-editor__vms-head filter-preview__head">
                   <label>
-                    Matching VMs <span className="count-badge">{matched.length} of {selectable.length}</span>
+                    Filtered VMs{' '}
+                    <span className="count-badge">
+                      {matched.length} of {selectable.length} match
+                    </span>
                   </label>
-                  <span className="filter-rule__note">Live preview</span>
-                </div>
-                <div className="vm-checklist" role="group" aria-label="Matching VMs preview">
-                  {matched.length === 0 ? (
-                    <div className="mini-empty">
-                      No VMs match these rules right now. You can still save the group; it will update when a VM matches.
-                    </div>
-                  ) : (
-                    matched.map((vm) => (
-                      <div key={vm.vmid} className="check-row match-row">
-                        <span className="check-box" aria-hidden="true">
-                          <Check size={13} />
-                        </span>
-                        {vmRowCopy(vm)}
-                        <span className="node-chip">{vm.node}</span>
-                        <StatusPill status={vm.status} />
-                      </div>
-                    ))
-                  )}
+                  <div className="filter-preview__actions">
+                    {hiddenSelected > 0 && (
+                      <span className="filter-rule__note">{hiddenSelected} selected not shown</span>
+                    )}
+                    {filterActive && (
+                      <button type="button" className="text-link" onClick={clearFilter}>
+                        Clear filters
+                      </button>
+                    )}
+                  </div>
                 </div>
               </>
             )}
+
+            {mode === 'manual' && (
+              <div className="search-box search-box--sm">
+                <Search size={15} />
+                <input
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  placeholder="Search by name, ID, node, or tag"
+                  aria-label="Search VMs"
+                />
+              </div>
+            )}
+
+            <div className="vm-checklist" role="group" aria-label={mode === 'filter' ? 'Filtered VMs' : 'VMs'}>
+              {shown.length === 0 ? (
+                <div className="mini-empty">
+                  {mode === 'filter'
+                    ? 'No VMs match these filters. Change or clear the filters.'
+                    : 'No VMs match this search.'}
+                </div>
+              ) : (
+                shown.map((vm) => {
+                  const checked = selected.has(vm.vmid);
+                  return (
+                    <label key={vm.vmid} className={`check-row ${checked ? 'is-checked' : ''}`}>
+                      <input type="checkbox" checked={checked} onChange={() => toggleVm(vm.vmid)} />
+                      <span className="check-box">
+                        <Check size={13} />
+                      </span>
+                      {vmRowCopy(vm)}
+                      <span className="node-chip">{vm.node}</span>
+                      <StatusPill status={vm.status} />
+                    </label>
+                  );
+                })
+              )}
+            </div>
 
             <p className="field-hint">Containers and templates are hidden: migrations only support QEMU virtual machines.</p>
           </div>

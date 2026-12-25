@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import {
   ArrowLeftRight,
-  Filter,
   Layers,
   Pencil,
   Plus,
@@ -12,7 +11,6 @@ import {
 } from 'lucide-react';
 import type { ConsoleTarget } from '../../shared/console';
 import type { Overview, VmInfo } from '../../shared/types';
-import { describeGroupFilter } from '../../shared/groupFilter';
 import { formatBytes, formatUptime, pluralize } from '../lib/format';
 import { newGroupId, resolveGroupMembers, type VmGroup } from '../lib/groups';
 import type { ToastKind } from '../components/Toasts';
@@ -103,8 +101,7 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
     });
   };
 
-  const groupMembers = (group: VmGroup): VmInfo[] =>
-    resolveGroupMembers(group, overview.vms, overview.storages);
+  const groupMembers = (group: VmGroup): VmInfo[] => resolveGroupMembers(group, overview.vms);
   const groupMemberIds = new Map(
     groups.map((group) => [group.id, new Set(groupMembers(group).map((vm) => vm.vmid))] as const),
   );
@@ -132,11 +129,11 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
     onGroupsChange(
       editingGroup ? groups.map((group) => (group.id === editingGroup.id ? saved : group)) : [...groups, saved],
     );
-    const count = resolveGroupMembers(saved, overview.vms, overview.storages).length;
+    const count = resolveGroupMembers(saved, overview.vms).length;
     notify(
       'success',
       editingGroup ? 'Group updated' : 'Group created',
-      `${draft.name} · ${pluralize(count, 'VM')}${saved.filter ? ' matched' : ''}`,
+      `${draft.name} · ${pluralize(count, 'VM')}`,
     );
     closeEditor();
   };
@@ -214,7 +211,6 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
           <div className="group-cards">
             {groups.map((group) => {
               const members = groupMembers(group);
-              const filterSummary = group.filter ? describeGroupFilter(group.filter) : [];
               const vcpu = members.reduce((sum, vm) => sum + vm.maxcpu, 0);
               const mem = members.reduce((sum, vm) => sum + vm.maxmem, 0);
               return (
@@ -227,18 +223,11 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
                     <span className="group-card__label">
                       <i />
                       Workload group
-                      {group.filter && <em className="group-card__smart">Filter</em>}
                     </span>
                     <span className="group-card__count">{pluralize(members.length, 'VM')}</span>
                   </div>
                   <h3>{group.name}</h3>
                   <p className="group-card__desc">{group.description || 'Saved workload group.'}</p>
-                  {filterSummary.length > 0 && (
-                    <p className="group-card__filter" title={filterSummary.join(' · ')}>
-                      <Filter size={11} />
-                      <span>{filterSummary.join(' · ')}</span>
-                    </p>
-                  )}
                   <div className="group-card__meta">
                     <span>
                       <b>{vcpu}</b> vCPU
@@ -248,9 +237,7 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
                     </span>
                   </div>
                   {members.length === 0 && (
-                    <p className="group-card__stale">
-                      {group.filter ? 'No VMs match this filter right now.' : 'None of these VMs are in the current cluster.'}
-                    </p>
+                    <p className="group-card__stale">None of these VMs are in the current cluster.</p>
                   )}
                   <div className="group-card__actions">
                     <div className="group-card__buttons">

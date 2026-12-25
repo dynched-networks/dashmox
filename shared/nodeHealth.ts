@@ -1,4 +1,4 @@
-import type { AppSettings } from './settings.js';
+import type { ClusterNodeSettings } from './settings.js';
 import type { NodeInfo } from './types.js';
 
 type NodeLike = Pick<NodeInfo, 'node' | 'status'>;
@@ -6,7 +6,7 @@ type NodeLike = Pick<NodeInfo, 'node' | 'status'>;
 export interface NodeAvailabilitySummary {
   total: number;
   online: number;
-  /** Offline nodes whose names are acknowledged in settings. */
+  /** Offline nodes whose names are acknowledged for the current cluster. */
   acknowledgedOffline: string[];
   /** Offline nodes that are not acknowledged yet. */
   unacknowledgedOffline: string[];
@@ -22,14 +22,14 @@ export interface NodeAvailabilitySummary {
 /** An acknowledgement only applies while the node reports offline. */
 export function isNodeAcknowledgedOffline(
   node: NodeLike,
-  settings: Pick<AppSettings, 'acknowledgedOfflineNodes'>,
+  settings: Pick<ClusterNodeSettings, 'acknowledgedOfflineNodes'>,
 ): boolean {
   return node.status === 'offline' && settings.acknowledgedOfflineNodes.includes(node.node);
 }
 
 export function summarizeNodeAvailability(
   nodes: readonly NodeLike[],
-  settings: Pick<AppSettings, 'acknowledgedOfflineNodes'>,
+  settings: Pick<ClusterNodeSettings, 'acknowledgedOfflineNodes'>,
 ): NodeAvailabilitySummary {
   const acknowledged = new Set(settings.acknowledgedOfflineNodes);
   let online = 0;

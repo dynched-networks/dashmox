@@ -1,4 +1,4 @@
-import type { AppSettings, AppSettingsRecord } from '../shared/settings';
+import type { ClusterNodeSettings, ClusterNodeSettingsRecord } from '../shared/settings';
 import type {
   ApiErrorBody,
   HostMigrationPlan,
@@ -68,11 +68,16 @@ export const api = {
   logout: (): Promise<{ ok: boolean }> =>
     request<{ ok: boolean }>('/api/auth/logout', jsonRequest('POST'), true),
   getOverview: (): Promise<Overview> => request<Overview>('/api/overview'),
-  getSettings: (): Promise<AppSettingsRecord> => request<AppSettingsRecord>('/api/settings'),
-  updateSettings: (settings: AppSettings, revision: number | null): Promise<AppSettingsRecord> =>
-    request<AppSettingsRecord>(
+  getSettings: (cluster: string): Promise<ClusterNodeSettingsRecord> =>
+    request<ClusterNodeSettingsRecord>(`/api/settings?cluster=${encodeURIComponent(cluster)}`),
+  updateSettings: (settings: ClusterNodeSettings, revision: number | null): Promise<ClusterNodeSettingsRecord> =>
+    request<ClusterNodeSettingsRecord>(
       '/api/settings',
-      jsonRequest('PUT', { acknowledgedOfflineNodes: settings.acknowledgedOfflineNodes, revision }),
+      jsonRequest('PUT', {
+        cluster: settings.cluster,
+        acknowledgedOfflineNodes: settings.acknowledgedOfflineNodes,
+        revision,
+      }),
     ),
   getRuns: (): Promise<MigrationRun[]> => request<MigrationRun[]>('/api/migrations'),
   planMigration: (body: PlanRequest): Promise<MigrationPlan> =>

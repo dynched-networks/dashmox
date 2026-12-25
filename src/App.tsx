@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, LoaderCircle, RefreshCw } from 'lucide-react';
 import {
-  normalizeAppSettings,
-  normalizeAppSettingsRecord,
+  normalizeClusterNodeSettingsRecord,
   withNodeAcknowledged,
-  type AppSettings,
-  type AppSettingsRecord,
+  type ClusterNodeSettings,
+  type ClusterNodeSettingsRecord,
 } from '../shared/settings';
 import type { MigrationKind, MigrationRun, Overview } from '../shared/types';
 import { ApiRequestError, api, setUnauthorizedHandler } from './api';
@@ -98,7 +97,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settings, setSettings] = useState<AppSettingsRecord>(() => normalizeAppSettingsRecord(null));
+  const [settings, setSettings] = useState<ClusterNodeSettingsRecord>(() => normalizeClusterNodeSettingsRecord(null));
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [wizardSeed, setWizardSeed] = useState<WizardSeed | null>(null);
   const [focusRunId, setFocusRunId] = useState<string | null>(null);
@@ -110,9 +109,11 @@ export default function App() {
   const runsInFlight = useRef(false);
   const previousActiveRuns = useRef(false);
   const groupsModeRef = useRef<Overview['mode'] | null>(null);
-  const settingsRef = useRef<AppSettingsRecord>(settings);
+  const settingsRef = useRef<ClusterNodeSettingsRecord>(settings);
   const settingsSavingRef = useRef(false);
   const settingsInFlight = useRef(false);
+  const settingsRequestSeq = useRef(0);
+  const settingsRequestCluster = useRef<string | null>(null);
   // Bumped when a save starts or the session changes, so older settings polls are ignored.
   const settingsEpoch = useRef(0);
   const toastCounter = useRef(0);
@@ -162,10 +163,12 @@ export default function App() {
     setRefreshing(false);
     setCustomizeOpen(false);
     setSettingsOpen(false);
-    setSettings(normalizeAppSettingsRecord(null));
+    setSettings(normalizeClusterNodeSettingsRecord(null));
     setSettingsSaving(false);
     settingsSavingRef.current = false;
     settingsInFlight.current = false;
+    settingsRequestSeq.current += 1;
+    settingsRequestCluster.current = null;
     settingsEpoch.current += 1;
     setWizardSeed(null);
     setFocusRunId(null);
@@ -187,9 +190,9 @@ export default function App() {
           // Read node acknowledgements before the overview appears so an acknowledged
           // offline node does not flash an alarm on the first render.
           try {
-            const loadedSettings = await api.getSettings();
+            const loadedSettings = await api.getSettings(data.clusterName);
             if (epoch !== authEpoch.current) return;
-            setSettings(normalizeAppSettingsRecord(loadedSettings));
+            setSettings(normalizeClusterNodeSettingsRecord(loadedSettings));
           } catch (error) {
             if (epoch !== authEpoch.current) return;
             if (error instanceof ApiRequestError && error.status === 401) {
@@ -239,18 +242,30 @@ export default function App() {
   }, []);
 
   const refreshSettings = useCallback(async (): Promise<void> => {
-    if (settingsInFlight.current || settingsSavingRef.current) return;
+    if (settingsSavingRef.current) return;
+    const cluster = overviewRef.current?.clusterName;
+    if (!cluster) return;
+    // A cluster change may start a new load while the old cluster's request is still open.
+    if (settingsInFlight.current && settingsRequestCluster.current === cluster) return;
     const epoch = settingsEpoch.current;
+    const requestId = ++settingsRequestSeq.current;
     settingsInFlight.current = true;
+    settingsRequestCluster.current = cluster;
     try {
-      const data = await api.getSettings();
+      const data = await api.getSettings(cluster);
+      if (requestId !== settingsRequestSeq.current) return;
       // Ignore a slow poll when a save started after it, so older data cannot undo a newer change.
       if (settingsSavingRef.current || epoch !== settingsEpoch.current) return;
-      setSettings(normalizeAppSettingsRecord(data));
+      // Ignore a response for a cluster that is no longer shown.
+      if (overviewRef.current?.clusterName !== cluster) return;
+      setSettings(normalizeClusterNodeSettingsRecord(data));
     } catch {
       // Node settings are not cluster data. Keep the current values; the next refresh retries.
     } finally {
-      settingsInFlight.current = false;
+      if (requestId === settingsRequestSeq.current) {
+        settingsInFlight.current = false;
+        settingsRequestCluster.current = null;
+      }
     }
   }, []);
 
@@ -300,6 +315,13 @@ export default function App() {
     setGroups(loadGroups(mode));
   }, [mode]);
 
+  // Load node settings again when the connected cluster changes.
+  const clusterName = overview?.clusterName ?? null;
+  useEffect(() => {
+    if (auth !== 'in' || !clusterName) return;
+    if (settingsRef.current.cluster !== clusterName) void refreshSettings();
+  }, [auth, clusterName, refreshSettings]);
+
   const hasActiveRuns = runs.some((run) => run.status === 'queued' || run.status === 'running');
 
   useEffect(() => {
@@ -323,18 +345,18 @@ export default function App() {
   }, []);
 
   const saveSettings = useCallback(
-    async (next: AppSettings): Promise<void> => {
+    async (next: ClusterNodeSettings): Promise<void> => {
       if (settingsSavingRef.current) return;
       const previous = settingsRef.current;
-      const optimistic = normalizeAppSettings(next);
       const baseRevision = previous.revision;
+      const optimistic = normalizeClusterNodeSettingsRecord({ ...next, revision: baseRevision });
       settingsEpoch.current += 1;
-      setSettings({ ...optimistic, revision: baseRevision });
+      setSettings(optimistic);
       settingsSavingRef.current = true;
       setSettingsSaving(true);
       try {
-        const saved = await api.updateSettings(optimistic, baseRevision);
-        setSettings(normalizeAppSettingsRecord(saved));
+        const saved = normalizeClusterNodeSettingsRecord(await api.updateSettings(optimistic, baseRevision));
+        if (overviewRef.current?.clusterName === saved.cluster) setSettings(saved);
       } catch (error) {
         if (error instanceof ApiRequestError && error.status === 401) return;
         setSettings(previous);
@@ -362,8 +384,12 @@ export default function App() {
 
   const setNodeAcknowledged = useCallback(
     (node: string, acknowledged: boolean): void => {
-      if (settingsSavingRef.current) return;
-      void saveSettings(withNodeAcknowledged(settingsRef.current, node, acknowledged));
+      const cluster = overviewRef.current?.clusterName;
+      if (settingsSavingRef.current || !cluster) return;
+      const current = settingsRef.current;
+      const base: ClusterNodeSettings =
+        current.cluster === cluster ? current : { cluster, acknowledgedOfflineNodes: [] };
+      void saveSettings(withNodeAcknowledged(base, node, acknowledged));
     },
     [saveSettings],
   );
@@ -432,12 +458,18 @@ export default function App() {
   }
   if (auth !== 'in' || !overview) return <BootScreen />;
 
+  // Never show one cluster's acknowledgements while another cluster is loading.
+  const activeSettings: ClusterNodeSettingsRecord =
+    settings.cluster === overview.clusterName
+      ? settings
+      : { cluster: overview.clusterName, acknowledgedOfflineNodes: [], revision: settings.revision };
+
   return (
     <div className="app-shell">
       <Sidebar
         view={view}
         overview={overview}
-        settings={settings}
+        settings={activeSettings}
         activeRuns={runs.filter((run) => run.status === 'queued' || run.status === 'running').length}
         onNavigate={navigate}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -479,7 +511,7 @@ export default function App() {
               overview={overview}
               groups={groups}
               runs={runs}
-              settings={settings}
+              settings={activeSettings}
               settingsSaving={settingsSaving}
               onSetNodeAcknowledged={setNodeAcknowledged}
               onNavigate={navigate}
@@ -522,7 +554,7 @@ export default function App() {
 
       <SettingsPanel
         open={settingsOpen}
-        settings={settings}
+        settings={activeSettings}
         nodes={overview.nodes}
         saving={settingsSaving}
         demo={overview.mode === 'demo'}

@@ -14,7 +14,7 @@ import {
   Server,
 } from 'lucide-react';
 import { isNodeAcknowledgedOffline, summarizeNodeAvailability } from '../../shared/nodeHealth';
-import type { AppSettings } from '../../shared/settings';
+import type { ClusterNodeSettings } from '../../shared/settings';
 import type { MigrationRun, Overview, VmInfo } from '../../shared/types';
 import { formatBytes, formatPercent, formatRelative, formatUptime, pluralize, storageTypeLabel } from '../lib/format';
 import { resolveGroupMembers, type VmGroup } from '../lib/groups';
@@ -26,7 +26,7 @@ interface OverviewPageProps {
   overview: Overview;
   groups: VmGroup[];
   runs: MigrationRun[];
-  settings: AppSettings;
+  settings: ClusterNodeSettings;
   settingsSaving: boolean;
   onSetNodeAcknowledged: (node: string, acknowledged: boolean) => void;
   onNavigate: (view: View) => void;

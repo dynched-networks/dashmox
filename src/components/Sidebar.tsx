@@ -1,5 +1,5 @@
 import { Settings, SlidersHorizontal } from 'lucide-react';
-import type { AppSettings } from '../../shared/settings';
+import type { ClusterNodeSettings } from '../../shared/settings';
 import { summarizeNodeAvailability } from '../../shared/nodeHealth';
 import type { Overview } from '../../shared/types';
 import { NAV_ITEMS, type View } from '../lib/nav';
@@ -8,7 +8,7 @@ import { LogoMark } from './Logo';
 interface SidebarProps {
   view: View;
   overview: Overview;
-  settings: AppSettings;
+  settings: ClusterNodeSettings;
   activeRuns: number;
   onNavigate: (view: View) => void;
   onOpenSettings: () => void;

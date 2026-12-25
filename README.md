@@ -38,7 +38,8 @@ If you keep some nodes powered off on purpose, you can acknowledge them so Dashm
 - An acknowledgement applies only while the node is offline. The overview stays calm, shows how many nodes are offline as planned, and keeps the node name visible.
 - When a node is offline and not yet acknowledged, choose **Acknowledge** on its row in **Cluster nodes** on the Overview page.
 - Acknowledgements do not hide real problems. Lost quorum still shows a warning, and a node with unknown status still needs attention. Migration planning still treats acknowledged nodes as offline and never targets them.
-- Live mode saves acknowledgements to `DATA_DIR/settings.json` on the Dashmox server, so every browser sees them. If the file cannot be written, Dashmox keeps the old settings and shows an error. If another browser saved settings first, Dashmox asks you to check the latest state before you try again. Demo mode keeps settings in memory until the server restarts. Saved names that are not in the current cluster stay listed in **Node settings** so you can remove them.
+- Acknowledgements belong to the current cluster name. If you point Dashmox at a different cluster, saved node names from the old cluster do not apply, even when the new cluster uses the same node names.
+- Live mode saves acknowledgements to `DATA_DIR/settings.json` on the Dashmox server, so every browser sees them. If the file cannot be written, Dashmox keeps the old settings and shows an error. If another browser saved settings first, Dashmox asks you to check the latest state before you try again. Demo mode keeps settings in memory until the server restarts. Saved names that are not in the current cluster stay listed in **Node settings** so you can remove them. A settings file from an older Dashmox version has no cluster name; Dashmox attaches that old list to the first cluster it reads after the upgrade.
 
 ## Quick start (demo)
 
@@ -63,7 +64,7 @@ docker build -t dashmox:0.1.0 .
 docker run --rm -p 34501:8080 -e DASHMOX_ADMIN_PASSWORD='choose-a-strong-password' -v dashmox-data:/data dashmox:0.1.0
 ```
 
-Open http://localhost:34501 and sign in with the admin password. The app listens on port 8080 inside the container, and Docker publishes it on host port 34501. Live-mode run history and node settings are stored in the `/data` volume; demo mode keeps runs and settings in memory.
+Open http://localhost:34501 and sign in with the admin password. The app listens on port 8080 inside the container, and Docker publishes it on host port 34501. Live-mode run history and per-cluster node settings are stored in the `/data` volume; demo mode keeps runs and settings in memory.
 
 Or use Docker Compose:
 
@@ -162,7 +163,8 @@ When you press start, the server rebuilds the plan again from fresh facts and re
 - **Storage moves stay on one node.** Proxmox's `move_disk` API moves a disk to a storage available on the VM's current node. To move a VM to another node, use a host migration.
 - **Host migrations need shared storage.** Dashmox blocks host migrations if a selected VM has a disk or attached volume (ISO, cloud-init) on node-local storage, uses a physical host device, is locked, if shared storage is unavailable or unhealthy on a source or target node, or if a source or target node is offline. Dashmox does not copy node-local disks. Use Proxmox directly if you need a migration with local disks.
 - **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state and start storage moves or host migrations in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
-- **Demo resets.** Demo runs and node acknowledgements live in memory, and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever. Live node acknowledgements are saved to `DATA_DIR/settings.json`.
+- **Demo resets.** Demo runs and node acknowledgements live in memory, and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever. Live node acknowledgements are saved to `DATA_DIR/settings.json` under the cluster name.
+- **Cluster scope uses the cluster name.** Node acknowledgements match the cluster name that Proxmox reports. Two different clusters with the same cluster name are not told apart. When Proxmox does not report a cluster name, Dashmox uses "Proxmox cluster" for all such connections.
 - **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups (including filter rules) are stored in `localStorage` per browser and per mode. Filter groups recalculate from cluster data, but the rules themselves stay in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
 - **Single process, no queue.** One server process runs migrations sequentially. There is no locking across multiple container replicas.
 - **Test live mode carefully.** Validate permissions and behavior on a non-production cluster or test VMs before using it on production workloads.
@@ -177,8 +179,8 @@ All API routes except `GET /api/health`, `POST /api/auth/login`, and `POST /api/
 | `POST` | `/api/auth/login` | Sign in with `{ "password": "..." }`. Sets the session cookie. |
 | `POST` | `/api/auth/logout` | End the current session and clear the cookie. |
 | `GET` | `/api/overview` | Cluster, node, VM, and storage summary. |
-| `GET` | `/api/settings` | Dashboard settings, including acknowledged offline nodes. |
-| `PUT` | `/api/settings` | Replace settings with `{ "acknowledgedOfflineNodes": ["pve-03"] }`. |
+| `GET` | `/api/settings?cluster=Northstar` | Acknowledged offline nodes for one cluster, with its revision. |
+| `PUT` | `/api/settings` | Replace one cluster's list with `{ "cluster": "Northstar", "acknowledgedOfflineNodes": ["pve-03"] }`. |
 | `POST` | `/api/migrations/plan` | Build a side-effect-free storage move plan from fresh facts. |
 | `GET` | `/api/migrations` | List runs (storage moves and host migrations). |
 | `POST` | `/api/migrations` | Re-plan, then start a storage move. Returns `409` with the plan if blocked. |

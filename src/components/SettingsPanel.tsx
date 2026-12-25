@@ -1,12 +1,12 @@
 import { X } from 'lucide-react';
 import type { NodeInfo } from '../../shared/types';
-import type { AppSettings } from '../../shared/settings';
+import type { ClusterNodeSettings } from '../../shared/settings';
 import { isNodeAcknowledgedOffline, summarizeNodeAvailability } from '../../shared/nodeHealth';
 import { Modal } from './Modal';
 
 interface SettingsPanelProps {
   open: boolean;
-  settings: AppSettings;
+  settings: ClusterNodeSettings;
   nodes: NodeInfo[];
   saving: boolean;
   demo: boolean;
@@ -137,7 +137,11 @@ export function SettingsPanel({
 
       <footer className="panel-foot">
         <span className="panel-foot__note">
-          {saving ? 'Saving…' : demo ? 'Saved for this demo session. Restart resets it.' : 'Saved on the Dashmox server.'}
+          {saving
+            ? 'Saving…'
+            : demo
+              ? `Saved for this demo session for cluster ${settings.cluster || 'this cluster'}. Restart resets it.`
+              : `Saved on the Dashmox server for cluster ${settings.cluster || 'this cluster'}.`}
         </span>
         <div className="panel-foot__actions">
           <button type="button" className="btn btn--ghost btn--small" onClick={onClose}>

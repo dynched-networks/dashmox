@@ -4,7 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import { validateAppSettingsInput } from '../shared/settings.js';
+import { normalizeClusterName, validateClusterNodeSettingsInput } from '../shared/settings.js';
 import type { HostMigrationJob, HostMigrationRun, MigrationJob, MigrationRun } from '../shared/types.js';
 import {
   AuthManager,
@@ -131,15 +131,17 @@ app.get('/api/overview', async (_req, res) => {
   res.json(await engine.getOverview());
 });
 
-app.get('/api/settings', (_req, res) => {
-  res.json(settingsStore.get());
+app.get('/api/settings', (req, res) => {
+  const cluster = normalizeClusterName(req.query.cluster);
+  if (!cluster) throw new ApiError(400, 'Add the cluster name to the settings request.');
+  res.json(settingsStore.get(cluster));
 });
 
 app.put('/api/settings', (req, res) => {
-  const result = validateAppSettingsInput(req.body);
+  const result = validateClusterNodeSettingsInput(req.body);
   if ('error' in result) throw new ApiError(400, result.error);
   try {
-    res.json(settingsStore.replace(result.settings, result.revision));
+    res.json(settingsStore.replace(result.settings.cluster, result.settings.acknowledgedOfflineNodes, result.revision));
   } catch (error) {
     if (error instanceof SettingsConflictError) {
       throw new ApiError(409, 'Node settings changed in another browser. Reload the settings and try again.');

@@ -1,3 +1,4 @@
+import { storedMigrationConcurrency } from '../shared/migrations.js';
 import type {
   HostMigrationJob,
   HostMigrationRequest,
@@ -5,13 +6,15 @@ import type {
   MigrationRun,
   PlanRequest,
 } from '../shared/types.js';
-import type { StorageEngine } from './engine.js';
+import type { JobHooks, StorageEngine } from './engine.js';
 import { errorMessage, isCancelledError } from './errors.js';
 import type { RunStore } from './store.js';
 
 /**
- * Runs migrations one job at a time and stops at the first failure, so a broken
- * storage, node, or permission issue does not cascade through the rest of the group.
+ * Runs up to the requested number of VMs at the same time. A storage move
+ * still moves only one disk per VM at a time, because Proxmox locks a VM while
+ * its disk moves. After the first failure, no new jobs start: jobs that are
+ * already running finish, and waiting jobs are marked skipped.
  */
 export class MigrationRunner {
   private readonly active = new Map<string, AbortController>();
@@ -49,9 +52,20 @@ export class MigrationRunner {
       run.cancelRequested = false;
       this.store.persist();
 
-      for (const job of run.jobs) {
-        if (signal.aborted) break;
+      const limit = Math.max(1, storedMigrationConcurrency(run.request?.concurrency));
+      const queue = [...run.jobs];
+      const activeVmids = new Set<number>();
+      const activeJobs = new Map<string, Promise<void>>();
+      let stopScheduling = false;
 
+      // Never start a second job for a VM that already has an active job.
+      const nextJob = (): MigrationJob | HostMigrationJob | null => {
+        const index = queue.findIndex((job) => !activeVmids.has(job.vmid));
+        if (index === -1) return null;
+        return queue.splice(index, 1)[0] ?? null;
+      };
+
+      const executeJob = async (job: MigrationJob | HostMigrationJob): Promise<void> => {
         job.status = 'running';
         job.startedAt = now();
         job.finishedAt = null;
@@ -62,67 +76,69 @@ export class MigrationRunner {
         job.progress = this.engine.mode === 'demo' ? 0 : null;
         this.store.persist();
 
+        const hooks: JobHooks = {
+          onProgress: (progress, message) => {
+            if (job.status !== 'running') return;
+            job.progress = progress;
+            if (message !== undefined) job.message = message;
+            this.store.persist();
+          },
+          onUpid: (upid) => {
+            job.upid = upid;
+            this.store.persist();
+          },
+        };
+
         try {
-          const result =
-            run.kind === 'host'
-              ? await this.engine.executeHostMigration(
-                  job as HostMigrationJob,
-                  run.request as HostMigrationRequest,
-                  {
-                    onProgress: (progress, message) => {
-                      if (job.status !== 'running') return;
-                      job.progress = progress;
-                      if (message !== undefined) job.message = message;
-                      this.store.persist();
-                    },
-                    onUpid: (upid) => {
-                      job.upid = upid;
-                      this.store.persist();
-                    },
-                  },
-                  signal,
-                )
-              : await this.engine.executeDisk(job as MigrationJob, run.request as PlanRequest, {
-                  onProgress: (progress, message) => {
-                    if (job.status !== 'running') return;
-                    job.progress = progress;
-                    if (message !== undefined) job.message = message;
-                    this.store.persist();
-                  },
-                  onUpid: (upid) => {
-                    job.upid = upid;
-                    this.store.persist();
-                  },
-                }, signal);
+          const result = isHost
+            ? await this.engine.executeHostMigration(
+                job as HostMigrationJob,
+                run.request as HostMigrationRequest,
+                hooks,
+                signal,
+              )
+            : await this.engine.executeDisk(job as MigrationJob, run.request as PlanRequest, hooks, signal);
           job.status = 'succeeded';
           job.progress = 100;
           job.finishedAt = now();
           job.message = result.message;
           job.warning = result.warning ?? null;
           job.log = result.log ?? null;
-          this.store.persist();
         } catch (error) {
           if (isCancelledError(error)) {
             job.status = 'cancelled';
             job.finishedAt = now();
             job.error = null;
             job.message = isHost ? 'Stopped before this VM finished.' : 'Stopped before this disk finished.';
-            this.store.persist();
-            break;
+          } else {
+            job.status = 'failed';
+            job.finishedAt = now();
+            job.error = errorMessage(error);
+            job.message = isHost ? 'Migration failed.' : 'Move failed.';
+            job.log = (error as { log?: string | null }).log ?? null;
+            run.error ??= isHost
+              ? `VM ${job.vmid} (${job.vmName}) failed: ${job.error}`
+              : `Disk ${(job as MigrationJob).diskKey} on VM ${job.vmid} failed: ${job.error}`;
+            stopScheduling = true;
           }
-          job.status = 'failed';
-          job.finishedAt = now();
-          job.error = errorMessage(error);
-          job.message = isHost ? 'Migration failed.' : 'Move failed.';
-          job.log = (error as { log?: string | null }).log ?? null;
-          run.error = isHost
-            ? `VM ${job.vmid} (${job.vmName}) failed: ${job.error}`
-            : `Disk ${(job as MigrationJob).diskKey} on VM ${job.vmid} failed: ${job.error}`;
+        } finally {
           this.store.persist();
-          break;
         }
+      };
 
-        if (signal.aborted) break;
+      for (;;) {
+        while (!stopScheduling && !signal.aborted && activeJobs.size < limit) {
+          const job = nextJob();
+          if (!job) break;
+          activeVmids.add(job.vmid);
+          const promise = executeJob(job).finally(() => {
+            activeVmids.delete(job.vmid);
+            activeJobs.delete(job.id);
+          });
+          activeJobs.set(job.id, promise);
+        }
+        if (activeJobs.size === 0) break;
+        await Promise.race(activeJobs.values());
       }
 
       const cancelled = signal.aborted || run.cancelRequested;

@@ -15,6 +15,10 @@ import type {
   VmMediaFact,
   VmMediaKind,
 } from '../shared/types.js';
+import {
+  MIGRATION_CONCURRENCY_ERROR,
+  parseMigrationConcurrency,
+} from '../shared/migrations.js';
 import { ApiError } from './errors.js';
 import { formatBytes } from './util.js';
 
@@ -64,6 +68,14 @@ function normalizeBwlimit(value: unknown): number | null {
   return number > 0 ? Math.round(number * 100) / 100 : null;
 }
 
+function normalizeConcurrency(value: unknown): number {
+  const concurrency = parseMigrationConcurrency(value);
+  if (concurrency === null) {
+    throw new ApiError(400, MIGRATION_CONCURRENCY_ERROR);
+  }
+  return concurrency;
+}
+
 function requireObject(input: unknown): Record<string, unknown> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     throw new ApiError(400, 'Request body must be a JSON object.');
@@ -97,6 +109,7 @@ export function normalizePlanRequest(input: unknown): PlanRequest {
     format: formatValue as DiskFormat,
     deleteSource,
     bwlimitMiB: normalizeBwlimit(raw.bwlimitMiB),
+    concurrency: normalizeConcurrency(raw.concurrency),
   };
 }
 
@@ -114,6 +127,7 @@ export function normalizeHostMigrationRequest(input: unknown): HostMigrationRequ
     vmIds,
     targetNode,
     bwlimitMiB: normalizeBwlimit(raw.bwlimitMiB),
+    concurrency: normalizeConcurrency(raw.concurrency),
   };
 }
 

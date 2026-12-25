@@ -96,6 +96,8 @@ export interface PlanRequest {
   deleteSource: boolean;
   /** Bandwidth cap in MiB/s. null means no explicit limit. */
   bwlimitMiB: number | null;
+  /** Number of VMs that move at the same time (1 to 8). Disks on one VM still move one by one. */
+  concurrency: number;
 }
 
 export interface HostMigrationRequest {
@@ -103,6 +105,8 @@ export interface HostMigrationRequest {
   targetNode: string;
   /** Bandwidth cap in MiB/s. null means no explicit limit. */
   bwlimitMiB: number | null;
+  /** Number of VMs that migrate at the same time (1 to 8). */
+  concurrency: number;
 }
 
 export interface VmDiskFact {

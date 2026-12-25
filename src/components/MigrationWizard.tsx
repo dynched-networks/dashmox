@@ -18,6 +18,7 @@ import {
 import type {
   DiskFormat,
   HostMigrationPlan,
+  HostMigrationRequest,
   HostPlanVm,
   MigrationKind,
   MigrationPlan,
@@ -29,6 +30,7 @@ import type {
   StorageInfo,
   VmInfo,
 } from '../../shared/types';
+import { DEFAULT_MIGRATION_CONCURRENCY, MAX_MIGRATION_CONCURRENCY } from '../../shared/migrations';
 import { ApiRequestError, api } from '../api';
 import {
   diskFormatLabel,
@@ -65,6 +67,57 @@ const HOST_STEPS: Array<{ id: Step; title: string; hint: string }> = [
   { id: 2, title: 'Target host', hint: 'Choose the destination node' },
   { id: 3, title: 'Review', hint: 'Check the plan and run' },
 ];
+
+function ConcurrencyField({
+  id,
+  kind,
+  value,
+  onChange,
+  valid,
+  valueNumber,
+}: {
+  id: string;
+  kind: MigrationKind;
+  value: string;
+  onChange: (value: string) => void;
+  valid: boolean;
+  valueNumber: number;
+}) {
+  const hint = !valid
+    ? null
+    : valueNumber === 1
+      ? kind === 'host'
+        ? 'Migrates one VM at a time.'
+        : 'Moves disks for one VM at a time. Disks on the same VM always move one by one.'
+      : kind === 'host'
+        ? `Migrates up to ${valueNumber} VMs at a time. More parallel migrations add load on both nodes.`
+        : `Moves disks for up to ${valueNumber} VMs at a time. Disks on the same VM still move one by one.`;
+  return (
+    <div className="field">
+      <label htmlFor={id}>VMs at a time</label>
+      <div className="input-affix">
+        <input
+          id={id}
+          className="input"
+          type="number"
+          min={1}
+          max={MAX_MIGRATION_CONCURRENCY}
+          step={1}
+          inputMode="numeric"
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          aria-invalid={!valid}
+        />
+        <span>VMs</span>
+      </div>
+      {hint ? (
+        <p className="field-hint">{hint}</p>
+      ) : (
+        <p className="field-error">Enter a whole number from 1 to {MAX_MIGRATION_CONCURRENCY}.</p>
+      )}
+    </div>
+  );
+}
 
 function storageIssueForNodes(storage: StorageInfo, nodes: string[]): string | null {
   if (nodes.length === 0) return null;
@@ -230,6 +283,7 @@ export function MigrationWizard({
   const [deleteSource, setDeleteSource] = useState(true);
   const [format, setFormat] = useState<DiskFormat>('auto');
   const [bwlimit, setBwlimit] = useState('');
+  const [concurrency, setConcurrency] = useState(String(DEFAULT_MIGRATION_CONCURRENCY));
   const [planNonce, setPlanNonce] = useState(0);
   const [plan, setPlan] = useState<MigrationPlan | null>(null);
   const [hostPlan, setHostPlan] = useState<HostMigrationPlan | null>(null);
@@ -292,8 +346,17 @@ export function MigrationWizard({
   const bwNumber = Number(bwlimit);
   const bwValid = bwlimit.trim() === '' || (Number.isFinite(bwNumber) && bwNumber >= 0);
   const bwlimitMiB = bwlimit.trim() !== '' && bwValid && bwNumber > 0 ? bwNumber : null;
-  const canBuildStorage = Boolean(selectedKey && targetStorage && !targetIssue && bwValid);
-  const canBuildHost = Boolean(selectedKey && targetNode && selectedNodeOption && !targetNodeIssue && bwValid);
+  const concurrencyNumber = Number(concurrency);
+  const concurrencyValid =
+    concurrency.trim() !== '' &&
+    Number.isInteger(concurrencyNumber) &&
+    concurrencyNumber >= 1 &&
+    concurrencyNumber <= MAX_MIGRATION_CONCURRENCY;
+  const concurrencyValue = concurrencyValid ? concurrencyNumber : DEFAULT_MIGRATION_CONCURRENCY;
+  const canBuildStorage = Boolean(selectedKey && targetStorage && !targetIssue && bwValid && concurrencyValid);
+  const canBuildHost = Boolean(
+    selectedKey && targetNode && selectedNodeOption && !targetNodeIssue && bwValid && concurrencyValid,
+  );
   const canBuildRequest = kind === 'host' ? canBuildHost : canBuildStorage;
   const selectedLiveCount = selectedVms.filter(isLiveVm).length;
   const steps = kind === 'host' ? HOST_STEPS : STORAGE_STEPS;
@@ -361,6 +424,7 @@ export function MigrationWizard({
         format,
         deleteSource,
         bwlimitMiB,
+        concurrency: concurrencyValue,
       };
       setPlan(null);
       setHostPlan(null);
@@ -400,7 +464,7 @@ export function MigrationWizard({
     setPlanError(null);
     setPlanLoading(true);
     api
-      .planHostMigration({ vmIds, targetNode, bwlimitMiB })
+      .planHostMigration({ vmIds, targetNode, bwlimitMiB, concurrency: concurrencyValue })
       .then((result) => {
         if (!cancelled) setHostPlan(result);
       })
@@ -429,6 +493,7 @@ export function MigrationWizard({
     format,
     deleteSource,
     bwlimitMiB,
+    concurrencyValue,
     canBuildStorage,
     canBuildHost,
   ]);
@@ -443,13 +508,13 @@ export function MigrationWizard({
     if (vmIds.length === 0) return;
 
     let storageRequest: PlanRequest | null = null;
-    let hostRequest: { vmIds: number[]; targetNode: string; bwlimitMiB: number | null } | null = null;
+    let hostRequest: HostMigrationRequest | null = null;
     if (kind === 'storage') {
       if (!plan?.canStart || !targetStorage) return;
-      storageRequest = { vmIds, targetStorage, format, deleteSource, bwlimitMiB };
+      storageRequest = { vmIds, targetStorage, format, deleteSource, bwlimitMiB, concurrency: concurrencyValue };
     } else {
       if (!hostPlan?.canStart || !targetNode) return;
-      hostRequest = { vmIds, targetNode, bwlimitMiB };
+      hostRequest = { vmIds, targetNode, bwlimitMiB, concurrency: concurrencyValue };
     }
 
     setStarting(true);
@@ -581,6 +646,10 @@ export function MigrationWizard({
                   </div>
                 </>
               )}
+              <div>
+                <dt>VMs at once</dt>
+                <dd>{concurrencyValue}</dd>
+              </div>
             </dl>
           </div>
 
@@ -803,9 +872,9 @@ export function MigrationWizard({
                       </div>
                     </div>
 
-                    <div className="field">
+                    <div className="field option-grid__wide">
                       <label>Target format</label>
-                      <div className="segmented segmented--four">
+                      <div className="segmented segmented--four segmented--wide">
                         {(['auto', 'raw', 'qcow2', 'vmdk'] as DiskFormat[]).map((option) => (
                           <button
                             key={option}
@@ -844,6 +913,15 @@ export function MigrationWizard({
                         <p className="field-error">Enter zero or a positive number.</p>
                       )}
                     </div>
+
+                    <ConcurrencyField
+                      id="concurrency"
+                      kind="storage"
+                      value={concurrency}
+                      onChange={setConcurrency}
+                      valid={concurrencyValid}
+                      valueNumber={concurrencyValue}
+                    />
                   </div>
                 </div>
 
@@ -993,6 +1071,15 @@ export function MigrationWizard({
                         <p className="field-error">Enter zero or a positive number.</p>
                       )}
                     </div>
+
+                    <ConcurrencyField
+                      id="concurrency-host"
+                      kind="host"
+                      value={concurrency}
+                      onChange={setConcurrency}
+                      valid={concurrencyValid}
+                      valueNumber={concurrencyValue}
+                    />
                   </div>
                 </div>
 
@@ -1130,8 +1217,12 @@ export function MigrationWizard({
                         <Info size={15} />
                         <span>
                           {demo
-                            ? 'Demo run: moves are simulated and update demo storage usage.'
-                            : 'Dashmox moves disks one at a time and stops at the first failure. Follow progress on the Migrations page.'}
+                            ? concurrencyValue === 1
+                              ? 'Demo run: moves are simulated one VM at a time and update demo storage usage.'
+                              : `Demo run: moves are simulated for up to ${concurrencyValue} VMs at a time and update demo storage usage.`
+                            : concurrencyValue === 1
+                              ? 'Dashmox moves disks for one VM at a time and starts no new moves after a failure. Follow progress on the Migrations page.'
+                              : `Dashmox moves disks for up to ${concurrencyValue} VMs at a time. Disks on the same VM move one by one. After a failure, no new moves start. Follow progress on the Migrations page.`}
                         </span>
                       </div>
                     )}
@@ -1229,8 +1320,12 @@ export function MigrationWizard({
                         <Info size={15} />
                         <span>
                           {demo
-                            ? 'Demo run: host migrations are simulated and update demo VM node placement. With shared storage, Proxmox moves the VM configuration and live memory, not disk data.'
-                            : 'Dashmox migrates VMs one at a time and stops at the first failure. With shared storage, Proxmox moves the VM configuration and live memory, not disk data. Follow progress on the Migrations page.'}
+                            ? concurrencyValue === 1
+                              ? 'Demo run: host migrations are simulated one VM at a time and update demo VM node placement. With shared storage, Proxmox moves the VM configuration and live memory, not disk data.'
+                              : `Demo run: host migrations are simulated for up to ${concurrencyValue} VMs at a time and update demo VM node placement. With shared storage, Proxmox moves the VM configuration and live memory, not disk data.`
+                            : concurrencyValue === 1
+                              ? 'Dashmox migrates one VM at a time and starts no new migrations after a failure. With shared storage, Proxmox moves the VM configuration and live memory, not disk data. Follow progress on the Migrations page.'
+                              : `Dashmox migrates up to ${concurrencyValue} VMs at a time. After a failure, no new migrations start. With shared storage, Proxmox moves the VM configuration and live memory, not disk data. Follow progress on the Migrations page.`}
                         </span>
                       </div>
                     )}

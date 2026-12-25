@@ -153,8 +153,8 @@ export function StoragePage({ overview, onOpenWizard }: StoragePageProps) {
           <span className="eyebrow">Group moves</span>
           <h2>Move every disk for a workload in one operation.</h2>
           <p>
-            Stop moving disks one VM at a time. Pick a VM or a saved group, choose the target, review the plan, and let
-            Dashmox run each disk move in order.
+            Pick a VM or a saved group, choose the target, set how many VMs to move at once, review the plan, and let
+            Dashmox run the disk moves.
           </p>
           <div className="move-callout__steps">
             <div>

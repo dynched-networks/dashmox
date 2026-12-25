@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { storedMigrationConcurrency } from '../shared/migrations.js';
 import type { MigrationRun } from '../shared/types.js';
 
 const MAX_RUNS = 50;
@@ -27,6 +28,11 @@ export class RunStore {
             const run = item as MigrationRun & { kind?: string };
             // Runs saved before host migrations existed are storage moves.
             if (run.kind !== 'host') run.kind = 'storage';
+            // Runs saved before concurrent moves existed move VMs one at a time.
+            if (run.request && typeof run.request === 'object') {
+              const request = run.request as unknown as { concurrency?: unknown };
+              request.concurrency = storedMigrationConcurrency(request.concurrency);
+            }
             this.runs.push(run);
           }
         }

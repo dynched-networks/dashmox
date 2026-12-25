@@ -19,6 +19,7 @@ import type {
   Overview,
   StorageMigrationRun,
 } from '../../shared/types';
+import { storedMigrationConcurrency } from '../../shared/migrations';
 import { api } from '../api';
 import {
   diskFormatLabel,
@@ -95,7 +96,7 @@ function jobFootMessage(
   }
   if (job.message) return { text: job.message, tone: 'normal' };
   if (job.status === 'queued') {
-    return { text: kind === 'host' ? 'Waiting for earlier VMs.' : 'Waiting for earlier disks.', tone: 'normal' };
+    return { text: kind === 'host' ? 'Waiting for a free slot.' : 'Waiting for a free disk move.', tone: 'normal' };
   }
   return { text: '', tone: 'normal' };
 }
@@ -158,6 +159,7 @@ export function MigrationsPage({
   }, [runs, selectedId]);
 
   const selected = runs.find((run) => run.id === selectedId) ?? null;
+  const runConcurrency = selected ? storedMigrationConcurrency(selected.request.concurrency) : 1;
   const activeCount = runs.filter((run) => run.status === 'queued' || run.status === 'running').length;
   const succeededCount = runs.filter((run) => run.status === 'succeeded').length;
   const failedCount = runs.filter((run) => run.status === 'failed').length;
@@ -172,8 +174,8 @@ export function MigrationsPage({
         'info',
         'Stop requested',
         selected.kind === 'host'
-          ? 'Dashmox is stopping the active VM migration and skipping the rest.'
-          : 'Dashmox is stopping the active disk move and skipping the rest.',
+          ? 'Dashmox is stopping active VM migrations and skipping the rest.'
+          : 'Dashmox is stopping active disk moves and skipping the rest.',
       );
     } catch (error) {
       notify('error', 'Could not stop the run', error instanceof Error ? error.message : 'Unknown error.');
@@ -248,7 +250,7 @@ export function MigrationsPage({
           <h2>No migrations yet.</h2>
           <p>
             Choose VMs or a workload group, then move their disks to new storage or migrate them to another host.
-            Dashmox checks everything first, then runs the plan one step at a time with live status.
+            Dashmox checks everything first, then runs the plan at the pace you choose with live status.
           </p>
           <button type="button" className="btn btn--primary" onClick={onOpenWizard}>
             <ArrowLeftRight size={16} />
@@ -380,6 +382,10 @@ export function MigrationsPage({
                         <span>Bandwidth</span>
                         <b>{formatBandwidth(selected.request.bwlimitMiB)}</b>
                       </div>
+                      <div>
+                        <span>VMs at once</span>
+                        <b>{runConcurrency}</b>
+                      </div>
                     </>
                   ) : (
                     <>
@@ -394,6 +400,10 @@ export function MigrationsPage({
                       <div>
                         <span>Bandwidth</span>
                         <b>{formatBandwidth(selected.request.bwlimitMiB)}</b>
+                      </div>
+                      <div>
+                        <span>VMs at once</span>
+                        <b>{runConcurrency}</b>
                       </div>
                     </>
                   )}
@@ -414,15 +424,19 @@ export function MigrationsPage({
                       </strong>{' '}
                       {selected.cancelRequested
                         ? selected.kind === 'host'
-                          ? 'Dashmox is cancelling the active Proxmox migration task. Remaining VMs will be skipped.'
-                          : 'Dashmox is cancelling the active Proxmox task. Remaining disks will be skipped.'
+                          ? 'Dashmox is cancelling the active Proxmox migration tasks. Remaining VMs will be skipped.'
+                          : 'Dashmox is cancelling the active Proxmox tasks. Remaining disks will be skipped.'
                         : selected.status === 'queued'
                           ? selected.kind === 'host'
                             ? 'Dashmox is preparing the first VM migration.'
                             : 'Dashmox is preparing the first disk move.'
-                          : selected.kind === 'host'
-                            ? 'VMs migrate one at a time. You can leave this page; the run continues on the Dashmox server.'
-                            : 'Disks move one at a time. You can leave this page; the run continues on the Dashmox server.'}
+                          : runConcurrency > 1
+                            ? selected.kind === 'host'
+                              ? `Up to ${runConcurrency} VMs migrate at once. You can leave this page; the run continues on the Dashmox server.`
+                              : `Disks move for up to ${runConcurrency} VMs at once. You can leave this page; the run continues on the Dashmox server.`
+                            : selected.kind === 'host'
+                              ? 'VMs migrate one at a time. You can leave this page; the run continues on the Dashmox server.'
+                              : 'Disks move one at a time. You can leave this page; the run continues on the Dashmox server.'}
                     </div>
                   </div>
                 )}
@@ -463,8 +477,9 @@ export function MigrationsPage({
                         (selected.kind === 'host'
                           ? 'One or more VMs failed to migrate.'
                           : 'One or more disks failed to move.')}{' '}
-                      Any remaining {unitSingular === 'VM' ? 'VMs were' : 'disks were'} skipped. Check Proxmox, then
-                      plan again.
+                      No new {unitSingular === 'VM' ? 'migrations' : 'disk moves'} started after the failure; waiting{' '}
+                      {unitSingular === 'VM' ? 'VMs were' : 'disks were'} skipped or cancelled. Check Proxmox, then plan
+                      again.
                     </div>
                   </div>
                 )}
@@ -678,8 +693,8 @@ export function MigrationsPage({
         title={selected?.kind === 'host' ? 'Stop this host migration?' : 'Stop this storage move?'}
         body={
           selected?.kind === 'host'
-            ? 'Dashmox cancels the active VM migration and skips every VM that has not started. VMs that already finished stay on the target node. Check Proxmox for any task left behind by the stopped migration.'
-            : 'Dashmox cancels the active disk copy and skips every disk that has not started. Disks that already finished stay on the target storage. Check Proxmox for any partial volume left by the cancelled task.'
+            ? 'Dashmox cancels the active VM migrations and skips every VM that has not started. VMs that already finished stay on the target node. Check Proxmox for any task left behind by a stopped migration.'
+            : 'Dashmox cancels the active disk copies and skips every disk that has not started. Disks that already finished stay on the target storage. Check Proxmox for any partial volume left by a cancelled task.'
         }
         confirmLabel="Stop run"
         cancelLabel="Keep running"

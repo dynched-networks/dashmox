@@ -139,10 +139,10 @@ Set `PROXMOX_TOKEN_ID` to the full token ID (`user@realm!token-name`) and `PROXM
 ## How storage moves work
 
 1. **Sources** — pick one VM, several VMs, or a saved group. Groups are shortcuts stored in the browser; filter groups recalculate their VMs from current cluster data. They do not change Proxmox.
-2. **Target** — choose a storage that accepts VM disks (`images`) and is enabled and active on every selected VM's node. Choose whether to delete source disks after each copy, pick a disk format (or Auto), and optionally set a bandwidth cap in MiB/s.
+2. **Target** — choose a storage that accepts VM disks (`images`) and is enabled and active on every selected VM's node. Choose whether to delete source disks after each copy, pick a disk format (or Auto), optionally set a bandwidth cap in MiB/s, and set how many VMs to move at a time (1 to 8, default 1).
 3. **Review** — Dashmox reads fresh cluster facts and shows every disk, what will move, what will be skipped, and any blockers or warnings.
 
-When you press start, the server rebuilds the plan again from fresh facts. If anything is blocked, the run is rejected. Otherwise disks move **one at a time** for all selected VMs. The run stops at the first failed disk; later disks are marked skipped. You can stop a run while it is active — finished disks stay on the target.
+When you press start, the server rebuilds the plan again from fresh facts. If anything is blocked, the run is rejected. Otherwise disks move for **up to the chosen number of VMs at a time**. Disks on the same VM still move one by one, because Proxmox locks a VM during a disk move. With the default of 1, disks move one at a time. After the first failed disk, no new moves start: moves already running finish, and waiting disks are marked skipped. You can stop a run while it is active — finished disks stay on the target.
 
 Safety checks in the planner:
 
@@ -158,7 +158,7 @@ Safety checks in the planner:
 A host migration moves one VM, several VMs, or a saved group to another cluster node. With shared storage, Proxmox moves the VM configuration and live memory, not disk data.
 
 1. **Sources** — pick one VM, several VMs, or a saved group. Use **Migrate host** on the Virtual machines page, or switch the wizard to **Host migration**.
-2. **Target host** — choose an online node and set an optional bandwidth cap in MiB/s. VMs already on the target node are skipped. Running VMs migrate online; stopped VMs migrate offline.
+2. **Target host** — choose an online node, set an optional bandwidth cap in MiB/s, and set how many VMs to migrate at a time (1 to 8, default 1). VMs already on the target node are skipped. Running VMs migrate online; stopped VMs migrate offline.
 3. **Review** — Dashmox reads fresh cluster facts and shows each VM, its node route, every disk, and any blockers or warnings.
 
 Host migration checks:
@@ -172,7 +172,7 @@ Host migration checks:
 - If the configured memory of the running VMs in the plan is larger than the free memory on the target node, Dashmox shows a warning. Proxmox can reject a live migration when memory runs out.
 - Live migration also needs compatible network bridges on both nodes. Proxmox checks this when the migration starts.
 
-When you press start, the server rebuilds the plan again from fresh facts and rejects the run if anything is blocked. VMs migrate **one at a time**. The run stops at the first failure; later VMs are marked skipped. You can stop an active run. Finished VMs stay on the target node. Proxmox task logs show up when a task fails or ends with warnings.
+When you press start, the server rebuilds the plan again from fresh facts and rejects the run if anything is blocked. VMs migrate **up to the chosen number of VMs at a time** (1 to 8, default 1). After the first failure, no new migrations start: migrations already running finish, and waiting VMs are marked skipped. You can stop an active run; active Proxmox tasks are cancelled. Finished VMs stay on the target node. Proxmox task logs show up when a task fails or ends with warnings.
 
 ## Important limitations
 
@@ -182,7 +182,7 @@ When you press start, the server rebuilds the plan again from fresh facts and re
 - **Demo resets.** Demo runs and node acknowledgements live in memory, and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever. Live node acknowledgements are saved to `DATA_DIR/settings.json` under the cluster name.
 - **Cluster scope uses the cluster name.** Node acknowledgements match the cluster name that Proxmox reports. Two different clusters with the same cluster name are not told apart. When Proxmox does not report a cluster name, Dashmox uses "Proxmox cluster" for all such connections.
 - **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups (including filter rules) are stored in `localStorage` per browser and per mode. Filter groups recalculate from cluster data, but the rules themselves stay in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
-- **Single process, no queue.** One server process runs migrations sequentially. There is no locking across multiple container replicas.
+- **Single process, no queue.** One server process runs migrations, with up to 8 VMs at a time in each run. There is no locking across multiple container replicas. Two runs that include the same VM can conflict in Proxmox.
 - **Test live mode carefully.** Validate permissions and behavior on a non-production cluster or test VMs before using it on production workloads.
 
 ## API
@@ -215,9 +215,12 @@ Example storage move plan request:
   "targetStorage": "ceph-nvme",
   "format": "auto",
   "deleteSource": true,
-  "bwlimitMiB": null
+  "bwlimitMiB": null,
+  "concurrency": 2
 }
 ```
+
+`concurrency` is optional in both plan and start requests. It sets how many VMs move at the same time: a whole number from 1 to 8, default 1.
 
 Example host migration plan request:
 
@@ -225,7 +228,8 @@ Example host migration plan request:
 {
   "vmIds": [102, 105, 107],
   "targetNode": "pve-02",
-  "bwlimitMiB": 200
+  "bwlimitMiB": 200,
+  "concurrency": 2
 }
 ```
 

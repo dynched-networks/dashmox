@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Keyboard, LoaderCircle, RefreshCw, Terminal as TerminalIcon, X } from 'lucide-react';
-import { Terminal } from '@xterm/xterm';
-import { FitAddon } from '@xterm/addon-fit';
-import RFB from '@novnc/novnc';
-import '@xterm/xterm/css/xterm.css';
+import type { Terminal } from '@xterm/xterm';
+import type { FitAddon } from '@xterm/addon-fit';
+import type RFB from '@novnc/novnc';
 import type { ConsoleTarget, ConsoleType } from '../../shared/console';
 import { ApiRequestError, api } from '../api';
 import { Modal } from './Modal';
@@ -23,6 +22,32 @@ type Phase = 'connecting' | 'ready' | 'error';
 function consoleWsUrl(id: string): string {
   const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   return `${scheme}//${window.location.host}/api/console/ws?id=${encodeURIComponent(id)}`;
+}
+
+// The terminal and noVNC code are large. Load them only when a console needs them.
+async function loadTerminalRuntime(): Promise<{
+  Terminal: typeof import('@xterm/xterm').Terminal;
+  FitAddon: typeof import('@xterm/addon-fit').FitAddon;
+}> {
+  try {
+    const [xterm, fitAddon] = await Promise.all([
+      import('@xterm/xterm'),
+      import('@xterm/addon-fit'),
+      // The terminal styles load together with the terminal code.
+      import('@xterm/xterm/css/xterm.css'),
+    ]);
+    return { Terminal: xterm.Terminal, FitAddon: fitAddon.FitAddon };
+  } catch {
+    throw new Error('Could not load the terminal code. Check the connection and try again.');
+  }
+}
+
+async function loadVncClient(): Promise<typeof import('@novnc/novnc').default> {
+  try {
+    return (await import('@novnc/novnc')).default;
+  } catch {
+    throw new Error('Could not load the noVNC console code. Check the connection and try again.');
+  }
 }
 
 function kindLabel(target: ConsoleTarget): string {
@@ -194,6 +219,8 @@ function ConsoleSessionView({ request, onClose }: { request: ConsoleRequest; onC
         if (created.console === 'term') {
           const host = termHostRef.current;
           if (!host) throw new Error('The console view is not ready. Close the window and try again.');
+          const { Terminal, FitAddon } = await loadTerminalRuntime();
+          if (cancelled) return;
           term = new Terminal({
             cursorBlink: true,
             fontFamily: "'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
@@ -294,7 +321,9 @@ function ConsoleSessionView({ request, onClose }: { request: ConsoleRequest; onC
 
         const host = vncHostRef.current;
         if (!host) throw new Error('The console view is not ready. Close the window and try again.');
-        const client = new RFB(host, consoleWsUrl(created.id), {
+        const RFBClient = await loadVncClient();
+        if (cancelled) return;
+        const client = new RFBClient(host, consoleWsUrl(created.id), {
           shared: true,
           wsProtocols: ['binary'],
           ...(created.password ? { credentials: { password: created.password } } : {}),

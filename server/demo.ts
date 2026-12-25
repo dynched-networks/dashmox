@@ -127,6 +127,7 @@ function buildStorages(seeds: StorageSeed[]): Record<string, RawStorageEntry[]> 
 
 interface DemoNodeSeed {
   node: string;
+  version: string;
   cpu: number;
   maxcpu: number;
   mem: number;
@@ -140,6 +141,7 @@ interface DemoNodeSeed {
 const NODE_SEEDS: DemoNodeSeed[] = [
   {
     node: 'pve-01',
+    version: '9.1.4',
     cpu: 0.34,
     maxcpu: 16,
     mem: g(58.4),
@@ -151,6 +153,7 @@ const NODE_SEEDS: DemoNodeSeed[] = [
   },
   {
     node: 'pve-02',
+    version: '9.1.4',
     cpu: 0.47,
     maxcpu: 16,
     mem: g(74.2),
@@ -162,6 +165,7 @@ const NODE_SEEDS: DemoNodeSeed[] = [
   },
   {
     node: 'pve-03',
+    version: '9.1.4',
     cpu: 0.29,
     maxcpu: 12,
     mem: g(46.8),
@@ -542,6 +546,7 @@ export class DemoEngine implements StorageEngine {
         const guests = vms.filter((vm) => vm.node === node.node && !vm.template);
         return {
           node: node.node,
+          version: node.version,
           status: 'online',
           cpu: node.cpu,
           maxcpu: node.maxcpu,

@@ -403,6 +403,18 @@
   color: var(--muted);
   font-size: 11px;
 }
+.node-row__id span.node-row__version {
+  align-self: flex-start;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .metric-line {
   display: flex;
   align-items: baseline;

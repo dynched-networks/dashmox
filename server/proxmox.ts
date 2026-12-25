@@ -102,6 +102,7 @@ interface VmStorageCacheEntry {
 // several dashboards and frequent polls do not read every config each time.
 const VM_STORAGE_CACHE_MS = 30_000;
 const VM_STORAGE_WARNING_MS = 5 * 60_000;
+const NODE_VERSION_CACHE_MS = 5 * 60_000;
 
 export class ProxmoxEngine implements StorageEngine {
   readonly mode = 'live' as const;
@@ -110,6 +111,7 @@ export class ProxmoxEngine implements StorageEngine {
     number,
     { node: string; promise: Promise<{ ok: boolean; storages: string[] }> }
   >();
+  private readonly nodeVersionCache = new Map<string, { version: string; expiresAt: number }>();
 
   constructor(private readonly client: ProxmoxClient) {}
 
@@ -161,6 +163,37 @@ export class ProxmoxEngine implements StorageEngine {
       return await promise;
     } finally {
       if (this.vmStorageInflight.get(vm.vmid)?.promise === promise) this.vmStorageInflight.delete(vm.vmid);
+    }
+  }
+
+  /**
+   * Read the Proxmox version from a node. Versions change only on upgrades, so cache
+   * them for a few minutes. Keep the last known version when a node is offline or the
+   * read fails.
+   */
+  private async readNodeVersion(node: NodeInfo): Promise<string | null> {
+    const cached = this.nodeVersionCache.get(node.node);
+    if (cached && cached.expiresAt > Date.now()) return cached.version;
+    if (node.status !== 'online') return cached?.version ?? null;
+    try {
+      const info = obj(await this.client.get<unknown>(`/nodes/${enc(node.node)}/version`));
+      const version =
+        typeof info.version === 'string' && info.version.trim()
+          ? info.version.trim()
+          : typeof info.release === 'string' && info.release.trim()
+            ? info.release.trim()
+            : null;
+      if (!version) {
+        console.warn(
+          `Dashmox could not read the Proxmox version on node ${node.node}: Proxmox did not report a version.`,
+        );
+        return cached?.version ?? null;
+      }
+      this.nodeVersionCache.set(node.node, { version, expiresAt: Date.now() + NODE_VERSION_CACHE_MS });
+      return version;
+    } catch (error) {
+      console.warn(`Dashmox could not read the Proxmox version on node ${node.node}: ${errorMessage(error)}`);
+      return cached?.version ?? null;
     }
   }
 
@@ -252,6 +285,7 @@ export class ProxmoxEngine implements StorageEngine {
         const nodeGuests = vms.filter((vm) => vm.node === node && !vm.template);
         return {
           node,
+          version: null,
           status,
           cpu: status === 'online' && r.cpu !== undefined && r.cpu !== null ? asNumber(r.cpu) : null,
           maxcpu: Math.max(0, asNumber(r.maxcpu)),
@@ -266,6 +300,12 @@ export class ProxmoxEngine implements StorageEngine {
         };
       })
       .sort((a, b) => a.node.localeCompare(b.node));
+
+    await Promise.all(
+      nodes.map(async (node) => {
+        node.version = await this.readNodeVersion(node);
+      }),
+    );
 
     const onlineNodes = nodes.filter((node) => node.status === 'online');
     const entriesByNode: Record<string, RawStorageEntry[]> = {};

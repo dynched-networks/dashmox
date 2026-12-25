@@ -341,6 +341,12 @@ export function OverviewPage({
                       <span className={`led ${online ? 'is-on' : ackedOffline ? 'is-acked' : 'is-off'}`} />
                       <div>
                         <strong>{node.node}</strong>
+                        <span
+                          className="node-row__version"
+                          title={node.version ? `Proxmox VE ${node.version}` : 'Proxmox version not reported'}
+                        >
+                          {node.version ? `PVE ${node.version}` : 'PVE unknown'}
+                        </span>
                         <span className="node-row__state">
                           {online
                             ? `Up ${formatUptime(node.uptimeSec)}`

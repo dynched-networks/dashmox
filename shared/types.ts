@@ -6,6 +6,8 @@ export type NodeStatus = 'online' | 'offline' | 'unknown';
 
 export interface NodeInfo {
   node: string;
+  /** Proxmox VE version reported by this node, or null when it is not known. */
+  version: string | null;
   status: NodeStatus;
   /** CPU load as a fraction of all cores (0..1). */
   cpu: number | null;

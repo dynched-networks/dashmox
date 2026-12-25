@@ -6,7 +6,7 @@ Dashmox is an initial proof of concept. It runs as a single Docker container and
 
 ## What it does
 
-- **Cluster overview** — quorum, nodes, CPU, memory, storage totals, workload shortcuts, recent moves, and calm states for planned offline nodes.
+- **Cluster overview** — quorum, nodes and their Proxmox versions, CPU, memory, storage totals, workload shortcuts, recent moves, and calm states for planned offline nodes. In live mode Dashmox caches each node's version for up to 5 minutes; an offline node keeps its last known version, and a node without a reported version shows `PVE unknown`.
 - **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core", either by hand or with live filters such as "uses ceph-hdd" or "shared storage only".
 - **Storage** — per-datastore capacity, usage, content types, formats, and node availability.
 - **Storage moves** — a three-step wizard (Sources → Target → Review) that plans and runs all disk moves for a VM or group.
@@ -122,7 +122,7 @@ Set these environment variables in `.env`. For `docker run`, pass the container 
 ### Create a Proxmox API token and role
 
 1. **Datacenter → Permissions → Roles** and add a role, for example `Dashmox`, with these privileges:
-   - `Sys.Audit` — read cluster status and version
+   - `Sys.Audit` — read cluster status and Proxmox versions (cluster and per node)
    - `VM.Audit` — read VM configuration, disks, and snapshots
    - `VM.Config.Disk` — move VM disks
    - `VM.Migrate` — migrate VMs between cluster nodes

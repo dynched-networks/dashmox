@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
+import { validateConsoleTargetInput } from '../shared/console.js';
 import { normalizeClusterName, validateClusterNodeSettingsInput } from '../shared/settings.js';
 import type { HostMigrationJob, HostMigrationRun, MigrationJob, MigrationRun } from '../shared/types.js';
 import {
@@ -15,6 +16,7 @@ import {
   requireSession,
 } from './auth.js';
 import { loadConfig, type AppConfig } from './config.js';
+import { ConsoleManager, attachConsoleWebSockets } from './console.js';
 import { DemoEngine } from './demo.js';
 import type { StorageEngine } from './engine.js';
 import { ApiError, ProxmoxHttpError, UpstreamError, errorMessage } from './errors.js';
@@ -38,15 +40,18 @@ try {
   process.exit(1);
 }
 
-function createEngine(cfg: AppConfig): StorageEngine {
-  if (cfg.mode === 'demo' || !cfg.proxmox) return new DemoEngine();
-  return new ProxmoxEngine(new ProxmoxClient(cfg.proxmox));
+function createEngine(cfg: AppConfig, client: ProxmoxClient | null): StorageEngine {
+  if (cfg.mode === 'demo' || !cfg.proxmox || !client) return new DemoEngine();
+  return new ProxmoxEngine(client);
 }
 
 const app = express();
 const auth = new AuthManager(config.adminPassword);
 const loginThrottle = new LoginThrottle();
-const engine = createEngine(config);
+const proxmoxClient =
+  config.mode === 'live' && config.proxmox ? new ProxmoxClient(config.proxmox) : null;
+const engine = createEngine(config, proxmoxClient);
+const consoles = new ConsoleManager(proxmoxClient);
 const store = new RunStore(
   config.mode === 'live' ? path.join(config.dataDir, 'dashmox.json') : null,
 );
@@ -148,6 +153,12 @@ app.put('/api/settings', (req, res) => {
     }
     throw new ApiError(500, 'Dashmox could not save node settings. Check that the data folder is writable.');
   }
+});
+
+app.post('/api/console', async (req, res) => {
+  const result = validateConsoleTargetInput(req.body);
+  if ('error' in result) throw new ApiError(400, result.error);
+  res.json(await consoles.create(result.target));
 });
 
 app.post('/api/migrations/plan', async (req, res) => {
@@ -386,6 +397,10 @@ const server = app.listen(config.port, config.host, () => {
     }
   }
 });
+
+if (config.mode === 'live') {
+  attachConsoleWebSockets(server, auth, consoles);
+}
 
 server.on('error', (error) => {
   console.error(`Dashmox server error: ${errorMessage(error)}`);

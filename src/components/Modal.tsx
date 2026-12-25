@@ -8,9 +8,10 @@ interface ModalProps {
   className?: string;
   label: string;
   drawer?: boolean;
+  overlayClassName?: string;
 }
 
-export function Modal({ open, onClose, children, className = '', label, drawer = false }: ModalProps) {
+export function Modal({ open, onClose, children, className = '', label, drawer = false, overlayClassName = '' }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -66,7 +67,7 @@ export function Modal({ open, onClose, children, className = '', label, drawer =
 
   return createPortal(
     <div
-      className={`overlay ${drawer ? 'overlay--drawer' : ''}`}
+      className={`overlay ${drawer ? 'overlay--drawer' : ''} ${overlayClassName}`}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCloseRef.current();
       }}

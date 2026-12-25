@@ -11,6 +11,7 @@ Dashmox is an initial proof of concept. It runs as a single Docker container and
 - **Storage** — per-datastore capacity, usage, content types, formats, and node availability.
 - **Storage moves** — a three-step wizard (Sources → Target → Review) that plans and runs all disk moves for a VM or group.
 - **Host migrations** — move several VMs to another node from the same wizard. Dashmox checks shared storage, node state, target storage access, and target memory before it allows a run.
+- **Web consoles** — open a terminal on an online host, a graphical noVNC screen for a running QEMU VM, or a terminal for a running LXC container, without opening Proxmox.
 
 ## Workload groups and filters
 
@@ -40,6 +41,19 @@ If you keep some nodes powered off on purpose, you can acknowledge them so Dashm
 - Acknowledgements do not hide real problems. Lost quorum still shows a warning, and a node with unknown status still needs attention. Migration planning still treats acknowledged nodes as offline and never targets them.
 - Acknowledgements belong to the current cluster name. If you point Dashmox at a different cluster, saved node names from the old cluster do not apply, even when the new cluster uses the same node names.
 - Live mode saves acknowledgements to `DATA_DIR/settings.json` on the Dashmox server, so every browser sees them. If the file cannot be written, Dashmox keeps the old settings and shows an error. If another browser saved settings first, Dashmox asks you to check the latest state before you try again. Demo mode keeps settings in memory until the server restarts. Saved names that are not in the current cluster stay listed in **Node settings** so you can remove them. A settings file from an older Dashmox version has no cluster name; Dashmox attaches that old list to the first cluster it reads after the upgrade.
+
+## Web consoles
+
+Dashmox can open a browser console for hosts and guests. The console runs through the Dashmox server, so the browser never needs direct access to Proxmox port 8006.
+
+- **Host terminal** — on **Overview**, choose the terminal button on an online node row in **Cluster nodes**. This opens a root shell on that node.
+- **QEMU VM console** — on **Virtual machines**, choose the terminal button on a running QEMU row. This opens the VM screen with noVNC, with a **Ctrl+Alt+Del** button.
+- **LXC container console** — on **Virtual machines**, choose the terminal button on a running container row. This opens a shell inside the container.
+- Console buttons are disabled for stopped guests and hidden for templates. Start the guest in Proxmox first.
+- Console input goes directly to the host or guest. Anyone with the Dashmox admin password can use it. Use the same care as a Proxmox console.
+- In live mode, the Proxmox token or user needs `Sys.Console` on `/nodes` for host terminals, and `VM.Console` on `/vms` for guest consoles. The console WebSocket also needs Proxmox `vncwebsocket` access; a reverse proxy in front of Dashmox must pass WebSocket upgrades for `/api/console/ws`. The TLS setting `PROXMOX_VERIFY_TLS` applies to console connections too.
+- In demo mode, the console window shows a simulated shell or a preview screen. No real commands run.
+- Console sessions are single-use and expire after 60 seconds. Each browser console needs a new session. Closing the window disconnects it.
 
 ## Quick start (demo)
 
@@ -114,6 +128,8 @@ Set these environment variables in `.env`. For `docker run`, pass the container 
    - `VM.Migrate` — migrate VMs between cluster nodes
    - `Datastore.Audit` — read storage status
    - `Datastore.AllocateSpace` — write to the target storage
+   - `Sys.Console` — open host terminals (optional; required for host consoles)
+   - `VM.Console` — open VM and container consoles (optional; required for guest consoles)
 2. **Datacenter → Permissions → Users** and add a user, for example `dashmox@pve`, or use an existing account.
 3. **Datacenter → Permissions → API Tokens** and create a token for that user, for example `dashmox@pve!dashmox`. Save the secret; Proxmox shows it only once. Leave **Privilege Separation** unchecked so the token inherits the user's permissions, or grant the same role to the token path separately.
 4. **Datacenter → Permissions → Add → User Permission**: choose the user, path `/`, and the `Dashmox` role. If you prefer tighter scope, grant the audit privileges at `/`, `VM.Config.Disk` and `VM.Migrate` on `/vms`, and `Datastore.AllocateSpace` on the target storage path.
@@ -162,7 +178,7 @@ When you press start, the server rebuilds the plan again from fresh facts and re
 
 - **Storage moves stay on one node.** Proxmox's `move_disk` API moves a disk to a storage available on the VM's current node. To move a VM to another node, use a host migration.
 - **Host migrations need shared storage.** Dashmox blocks host migrations if a selected VM has a disk or attached volume (ISO, cloud-init) on node-local storage, uses a physical host device, is locked, if shared storage is unavailable or unhealthy on a source or target node, or if a source or target node is offline. Dashmox does not copy node-local disks. Use Proxmox directly if you need a migration with local disks.
-- **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state and start storage moves or host migrations in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
+- **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state, open host and guest consoles, and start storage moves or host migrations in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
 - **Demo resets.** Demo runs and node acknowledgements live in memory, and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever. Live node acknowledgements are saved to `DATA_DIR/settings.json` under the cluster name.
 - **Cluster scope uses the cluster name.** Node acknowledgements match the cluster name that Proxmox reports. Two different clusters with the same cluster name are not told apart. When Proxmox does not report a cluster name, Dashmox uses "Proxmox cluster" for all such connections.
 - **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups (including filter rules) are stored in `localStorage` per browser and per mode. Filter groups recalculate from cluster data, but the rules themselves stay in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
@@ -181,6 +197,8 @@ All API routes except `GET /api/health`, `POST /api/auth/login`, and `POST /api/
 | `GET` | `/api/overview` | Cluster, node, VM, and storage summary. |
 | `GET` | `/api/settings?cluster=Northstar` | Acknowledged offline nodes for one cluster, with its revision. |
 | `PUT` | `/api/settings` | Replace one cluster's list with `{ "cluster": "Northstar", "acknowledgedOfflineNodes": ["pve-03"] }`. |
+| `POST` | `/api/console` | Create a short-lived console session for `{ "kind": "node", "node": "pve-01" }`, `{ "kind": "qemu", "node": "pve-01", "vmid": 101 }`, or `{ "kind": "lxc", "node": "pve-03", "vmid": 120 }`. |
+| `GET` (WebSocket) | `/api/console/ws?id=...` | Relay terminal or VNC data for a console session. Needs the session cookie and a same-site origin. |
 | `POST` | `/api/migrations/plan` | Build a side-effect-free storage move plan from fresh facts. |
 | `GET` | `/api/migrations` | List runs (storage moves and host migrations). |
 | `POST` | `/api/migrations` | Re-plan, then start a storage move. Returns `409` with the plan if blocked. |

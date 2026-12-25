@@ -12,8 +12,10 @@ import {
   MemoryStick,
   Plus,
   Server,
+  Terminal,
 } from 'lucide-react';
 import { isNodeAcknowledgedOffline, summarizeNodeAvailability } from '../../shared/nodeHealth';
+import type { ConsoleTarget } from '../../shared/console';
 import type { ClusterNodeSettings } from '../../shared/settings';
 import type { MigrationRun, Overview, VmInfo } from '../../shared/types';
 import { formatBytes, formatPercent, formatRelative, formatUptime, pluralize, storageTypeLabel } from '../lib/format';
@@ -29,6 +31,7 @@ interface OverviewPageProps {
   settings: ClusterNodeSettings;
   settingsSaving: boolean;
   onSetNodeAcknowledged: (node: string, acknowledged: boolean) => void;
+  onOpenConsole: (target: ConsoleTarget, label: string) => void;
   onNavigate: (view: View) => void;
   onOpenWizard: () => void;
   onMoveVmIds: (vmIds: number[]) => void;
@@ -46,6 +49,7 @@ export function OverviewPage({
   settings,
   settingsSaving,
   onSetNodeAcknowledged,
+  onOpenConsole,
   onNavigate,
   onOpenWizard,
   onMoveVmIds,
@@ -387,12 +391,25 @@ export function OverviewPage({
                         label={`${node.node} memory`}
                       />
                     </div>
-                    <div className="node-row__guests">
-                      <strong>
-                        {node.runningGuests}
-                        <span>/{node.guests}</span>
-                      </strong>
-                      <small>guests up</small>
+                    <div className="node-row__actions">
+                      {online && (
+                        <button
+                          type="button"
+                          className="icon-btn icon-btn--sm node-console-btn"
+                          onClick={() => onOpenConsole({ kind: 'node', node: node.node }, node.node)}
+                          title={`Open console on ${node.node}`}
+                          aria-label={`Open console on ${node.node}`}
+                        >
+                          <Terminal size={14} />
+                        </button>
+                      )}
+                      <div className="node-row__guests">
+                        <strong>
+                          {node.runningGuests}
+                          <span>/{node.guests}</span>
+                        </strong>
+                        <small>guests up</small>
+                      </div>
                     </div>
                   </div>
                 );

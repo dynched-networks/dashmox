@@ -313,7 +313,7 @@
 }
 .node-row {
   display: grid;
-  grid-template-columns: minmax(150px, 1.1fr) minmax(110px, 0.9fr) minmax(180px, 1.3fr) 76px;
+  grid-template-columns: minmax(150px, 1.1fr) minmax(110px, 0.9fr) minmax(180px, 1.3fr) minmax(104px, auto);
   align-items: center;
   gap: 18px;
   padding: 14px 0;

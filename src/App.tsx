@@ -6,8 +6,10 @@ import {
   type ClusterNodeSettings,
   type ClusterNodeSettingsRecord,
 } from '../shared/settings';
+import type { ConsoleTarget } from '../shared/console';
 import type { MigrationKind, MigrationRun, Overview } from '../shared/types';
 import { ApiRequestError, api, setUnauthorizedHandler } from './api';
+import { ConsoleModal, type ConsoleRequest } from './components/ConsoleModal';
 import { CustomizePanel } from './components/CustomizePanel';
 import { LogoMark } from './components/Logo';
 import { MigrationWizard } from './components/MigrationWizard';
@@ -97,6 +99,7 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [consoleRequest, setConsoleRequest] = useState<ConsoleRequest | null>(null);
   const [settings, setSettings] = useState<ClusterNodeSettingsRecord>(() => normalizeClusterNodeSettingsRecord(null));
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [wizardSeed, setWizardSeed] = useState<WizardSeed | null>(null);
@@ -163,6 +166,7 @@ export default function App() {
     setRefreshing(false);
     setCustomizeOpen(false);
     setSettingsOpen(false);
+    setConsoleRequest(null);
     setSettings(normalizeClusterNodeSettingsRecord(null));
     setSettingsSaving(false);
     settingsSavingRef.current = false;
@@ -394,6 +398,10 @@ export default function App() {
     [saveSettings],
   );
 
+  const openConsole = useCallback((target: ConsoleTarget, label: string): void => {
+    setConsoleRequest({ target, label });
+  }, []);
+
   const openWizard = useCallback((vmIds: number[] = [], kind: MigrationKind = 'storage'): void => {
     setWizardSeed({ vmIds, kind, nonce: Date.now() });
   }, []);
@@ -514,6 +522,7 @@ export default function App() {
               settings={activeSettings}
               settingsSaving={settingsSaving}
               onSetNodeAcknowledged={setNodeAcknowledged}
+              onOpenConsole={openConsole}
               onNavigate={navigate}
               onOpenWizard={() => openWizard([])}
               onMoveVmIds={(vmIds) => openWizard(vmIds, 'storage')}
@@ -527,6 +536,7 @@ export default function App() {
               onGroupsChange={updateGroups}
               onMoveVmIds={(ids) => openWizard(ids, 'storage')}
               onMigrateVmIds={(ids) => openWizard(ids, 'host')}
+              onOpenConsole={openConsole}
               notify={notify}
             />
           )}
@@ -551,6 +561,8 @@ export default function App() {
         onReset={() => setPrefs({ ...DEFAULT_PREFS })}
         onClose={() => setCustomizeOpen(false)}
       />
+
+      <ConsoleModal request={consoleRequest} onClose={() => setConsoleRequest(null)} />
 
       <SettingsPanel
         open={settingsOpen}

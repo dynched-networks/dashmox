@@ -1,3 +1,4 @@
+import type { ConsoleSession, ConsoleTarget } from '../shared/console';
 import type { ClusterNodeSettings, ClusterNodeSettingsRecord } from '../shared/settings';
 import type {
   ApiErrorBody,
@@ -79,6 +80,8 @@ export const api = {
         revision,
       }),
     ),
+  createConsole: (target: ConsoleTarget): Promise<ConsoleSession> =>
+    request<ConsoleSession>('/api/console', jsonRequest('POST', target)),
   getRuns: (): Promise<MigrationRun[]> => request<MigrationRun[]>('/api/migrations'),
   planMigration: (body: PlanRequest): Promise<MigrationPlan> =>
     request<MigrationPlan>('/api/migrations/plan', jsonRequest('POST', body)),

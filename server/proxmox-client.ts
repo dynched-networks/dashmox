@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import WebSocket, { type RawData } from 'ws';
 import type { ProxmoxSettings } from './config.js';
 import { ProxmoxHttpError, UpstreamError } from './errors.js';
 
@@ -15,6 +16,18 @@ interface CachedTicket {
   value: string;
   csrf: string;
   expiresAt: number;
+}
+
+export interface ProxmoxEarlyMessage {
+  data: Buffer;
+  isBinary: boolean;
+}
+
+export interface ProxmoxWebSocketConnection {
+  socket: WebSocket;
+  /** Messages that arrived in the same packet as the WebSocket upgrade. */
+  bufferedMessages: ProxmoxEarlyMessage[];
+  stopBuffering(): void;
 }
 
 function encodeBody(body: Record<string, unknown>): string {
@@ -70,6 +83,94 @@ export class ProxmoxClient {
     return this.request<T>('DELETE', path);
   }
 
+  /** Open an authenticated WebSocket to the Proxmox API (used by console proxy sessions). */
+  async connectWebSocket(
+    path: string,
+    query?: Query,
+    protocols: string[] = ['binary'],
+  ): Promise<ProxmoxWebSocketConnection> {
+    const url = this.buildUrl(path, query);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    const headers = await this.authHeaders('GET', path);
+    const options: WebSocket.ClientOptions = {
+      headers,
+      handshakeTimeout: 20_000,
+      ...(url.protocol === 'wss:' ? { rejectUnauthorized: this.settings.verifyTls } : {}),
+    };
+    return new Promise<ProxmoxWebSocketConnection>((resolve, reject) => {
+      let settled = false;
+      let socket: WebSocket;
+      const bufferedMessages: ProxmoxEarlyMessage[] = [];
+      const capture = (data: RawData, isBinary: boolean): void => {
+        const buffer = Buffer.isBuffer(data)
+          ? data
+          : Array.isArray(data)
+            ? Buffer.concat(data)
+            : Buffer.from(data);
+        bufferedMessages.push({ data: buffer, isBinary });
+      };
+      try {
+        socket = new WebSocket(url, protocols, options);
+      } catch (error) {
+        reject(new UpstreamError(`Could not start the Proxmox console connection: ${error instanceof Error ? error.message : String(error)}`));
+        return;
+      }
+      // Capture data that Proxmox sends in the same packet as the 101 upgrade response.
+      socket.on('message', capture);
+      const onOpen = (): void => {
+        if (settled) return;
+        settled = true;
+        socket.off('error', onError);
+        // Keep a listener on the socket until the console relay takes over, so an immediate error is not unhandled.
+        socket.on('error', () => {});
+        resolve({
+          socket,
+          bufferedMessages,
+          stopBuffering: () => socket.off('message', capture),
+        });
+      };
+      const onError = (error: Error): void => {
+        if (settled) return;
+        settled = true;
+        socket.off('open', onOpen);
+        socket.off('message', capture);
+        socket.terminate();
+        reject(new UpstreamError(`Could not open the Proxmox console connection: ${error.message}`));
+      };
+      socket.once('open', onOpen);
+      socket.once('error', onError);
+    });
+  }
+
+  private async authHeaders(method: string, path: string): Promise<Record<string, string>> {
+    const headers: Record<string, string> = {};
+    if (path.startsWith('/access/')) return headers;
+    if (this.authMode === 'token') {
+      headers.Authorization = `PVEAPIToken=${this.settings.tokenId}=${this.settings.tokenSecret}`;
+    } else {
+      if (!this.ticket || Date.now() > this.ticket.expiresAt) await this.login();
+      headers.Cookie = `PVEAuthCookie=${this.ticket!.value}`;
+      if (method !== 'GET') headers.CSRFPreventionToken = this.ticket!.csrf;
+    }
+    return headers;
+  }
+
+  private buildUrl(path: string, query?: Query): URL {
+    let url: URL;
+    try {
+      url = new URL(`${this.settings.baseUrl}/api2/json${path}`);
+    } catch {
+      throw new UpstreamError(`Invalid Proxmox API URL for "${path}".`);
+    }
+    if (query) {
+      for (const [key, value] of Object.entries(query)) {
+        if (value === undefined || value === null) continue;
+        url.searchParams.set(key, typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
+      }
+    }
+    return url;
+  }
+
   private async request<T>(
     method: string,
     path: string,
@@ -77,17 +178,10 @@ export class ProxmoxClient {
     body?: Record<string, unknown>,
     allowRetry = true,
   ): Promise<T> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
-
-    if (!path.startsWith('/access/')) {
-      if (this.authMode === 'token') {
-        headers.Authorization = `PVEAPIToken=${this.settings.tokenId}=${this.settings.tokenSecret}`;
-      } else {
-        if (!this.ticket || Date.now() > this.ticket.expiresAt) await this.login();
-        headers.Cookie = `PVEAuthCookie=${this.ticket!.value}`;
-        if (method !== 'GET') headers.CSRFPreventionToken = this.ticket!.csrf;
-      }
-    }
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      ...(await this.authHeaders(method, path)),
+    };
 
     try {
       return await this.raw<T>(method, path, query, body, headers);
@@ -146,15 +240,9 @@ export class ProxmoxClient {
   ): Promise<T> {
     let url: URL;
     try {
-      url = new URL(`${this.settings.baseUrl}/api2/json${path}`);
-    } catch {
-      return Promise.reject(new UpstreamError(`Invalid Proxmox API URL for "${path}".`));
-    }
-    if (query) {
-      for (const [key, value] of Object.entries(query)) {
-        if (value === undefined || value === null) continue;
-        url.searchParams.set(key, typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
-      }
+      url = this.buildUrl(path, query);
+    } catch (error) {
+      return Promise.reject(error);
     }
 
     const payload = body ? encodeBody(body) : undefined;

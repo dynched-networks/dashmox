@@ -7,8 +7,10 @@ import {
   Plus,
   Search,
   Server,
+  Terminal,
   Trash2,
 } from 'lucide-react';
+import type { ConsoleTarget } from '../../shared/console';
 import type { Overview, VmInfo } from '../../shared/types';
 import { describeGroupFilter } from '../../shared/groupFilter';
 import { formatBytes, formatUptime, pluralize } from '../lib/format';
@@ -25,6 +27,7 @@ interface VmsPageProps {
   onGroupsChange: (groups: VmGroup[]) => void;
   onMoveVmIds: (ids: number[]) => void;
   onMigrateVmIds: (ids: number[]) => void;
+  onOpenConsole: (target: ConsoleTarget, label: string) => void;
   notify: (kind: ToastKind, title: string, message?: string) => void;
 }
 
@@ -34,7 +37,7 @@ function isMovable(vm: VmInfo): boolean {
   return vm.type === 'qemu' && !vm.template;
 }
 
-export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigrateVmIds, notify }: VmsPageProps) {
+export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigrateVmIds, onOpenConsole, notify }: VmsPageProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [nodeFilter, setNodeFilter] = useState('all');
@@ -505,30 +508,52 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
                         </div>
                       </td>
                       <td className="col-action">
-                        {movable ? (
-                          <div className="row-actions">
+                        <div className="row-actions">
+                          {!vm.template && (
                             <button
                               type="button"
                               className="icon-btn icon-btn--sm"
-                              onClick={() => onMoveVmIds([vm.vmid])}
-                              title={`Move storage for ${vm.name}`}
-                              aria-label={`Move storage for ${vm.name}`}
+                              onClick={() => onOpenConsole({ kind: vm.type, node: vm.node, vmid: vm.vmid }, vm.name)}
+                              disabled={vm.status !== 'running'}
+                              title={
+                                vm.status === 'running'
+                                  ? `Open console for ${vm.name}`
+                                  : `Start ${vm.name} before you open its console`
+                              }
+                              aria-label={
+                                vm.status === 'running'
+                                  ? `Open console for ${vm.name}`
+                                  : `Console unavailable for ${vm.name}`
+                              }
                             >
-                              <ArrowLeftRight size={14} />
+                              <Terminal size={14} />
                             </button>
-                            <button
-                              type="button"
-                              className="icon-btn icon-btn--sm"
-                              onClick={() => onMigrateVmIds([vm.vmid])}
-                              title={`Migrate ${vm.name} to another host`}
-                              aria-label={`Migrate ${vm.name} to another host`}
-                            >
-                              <Server size={14} />
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="tiny-tag">not movable</span>
-                        )}
+                          )}
+                          {movable ? (
+                            <>
+                              <button
+                                type="button"
+                                className="icon-btn icon-btn--sm"
+                                onClick={() => onMoveVmIds([vm.vmid])}
+                                title={`Move storage for ${vm.name}`}
+                                aria-label={`Move storage for ${vm.name}`}
+                              >
+                                <ArrowLeftRight size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                className="icon-btn icon-btn--sm"
+                                onClick={() => onMigrateVmIds([vm.vmid])}
+                                title={`Migrate ${vm.name} to another host`}
+                                aria-label={`Migrate ${vm.name} to another host`}
+                              >
+                                <Server size={14} />
+                              </button>
+                            </>
+                          ) : (
+                            <span className="tiny-tag">not movable</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

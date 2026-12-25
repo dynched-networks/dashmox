@@ -181,7 +181,8 @@ When you press start, the server rebuilds the plan again from fresh facts and re
 - **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state, open host and guest consoles, and start storage moves or host migrations in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
 - **Demo resets.** Demo runs and node acknowledgements live in memory, and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever. Live node acknowledgements are saved to `DATA_DIR/settings.json` under the cluster name.
 - **Cluster scope uses the cluster name.** Node acknowledgements match the cluster name that Proxmox reports. Two different clusters with the same cluster name are not told apart. When Proxmox does not report a cluster name, Dashmox uses "Proxmox cluster" for all such connections.
-- **Browser-local appearance and groups.** Theme, accent color, density, grid, and VM groups (including filter rules) are stored in `localStorage` per browser and per mode. Filter groups recalculate from cluster data, but the rules themselves stay in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
+- **Browser-local appearance and groups.** Theme, accent color, density, scale, grid, and VM groups (including filter rules) are stored in `localStorage` per browser and per mode. Filter groups recalculate from cluster data, but the rules themselves stay in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
+- **Dashboard scale is visual zoom.** The Scale setting in Customize shrinks text, panels, and modals (default 90%). Responsive layout breakpoints still follow the browser window width, not the scaled width, so a few window sizes can wrap differently than with browser zoom. Browsers without CSS zoom stay at 100%.
 - **Single process, no queue.** One server process runs migrations, with up to 8 VMs at a time in each run. There is no locking across multiple container replicas. Two runs that include the same VM can conflict in Proxmox.
 - **Test live mode carefully.** Validate permissions and behavior on a non-production cluster or test VMs before using it on production workloads.
 
@@ -244,7 +245,7 @@ Dockerfile       Multi-stage build for the single container
 docker-compose.yml
 ```
 
-Theme options include Night ops (dark) and Daylight (light), four signal accents plus a custom color, comfortable or compact density, and a blueprint grid toggle. Open **Customize** in the sidebar or the top bar to change them.
+Theme options include Night ops (dark) and Daylight (light), four signal accents plus a custom color, comfortable or compact density, a dashboard scale from 80% to 100% (default 90%) that shrinks the whole dashboard like zooming out in the browser, and a blueprint grid toggle. Open **Customize** in the sidebar or the top bar to change them.
 
 ## Trademarks
 

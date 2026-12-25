@@ -1,10 +1,14 @@
 export type ThemeName = 'dark' | 'light';
 export type Density = 'comfortable' | 'compact';
+export type UiScale = 80 | 85 | 90 | 95 | 100;
+
+export const UI_SCALES: UiScale[] = [80, 85, 90, 95, 100];
 
 export interface Prefs {
   theme: ThemeName;
   accent: string;
   density: Density;
+  scale: UiScale;
   grid: boolean;
 }
 
@@ -19,6 +23,7 @@ export const DEFAULT_PREFS: Prefs = {
   theme: 'dark',
   accent: '#ff6b35',
   density: 'comfortable',
+  scale: 90,
   grid: true,
 };
 
@@ -31,6 +36,14 @@ export function normalizeAccent(value: unknown): string | null {
   return HEX_COLOR.test(trimmed) ? trimmed.toLowerCase() : null;
 }
 
+export function normalizeScale(value: unknown): UiScale | null {
+  return typeof value === 'number' && (UI_SCALES as readonly number[]).includes(value) ? (value as UiScale) : null;
+}
+
+export function supportsUiScale(): boolean {
+  return typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('zoom', '0.5');
+}
+
 export function loadPrefs(): Prefs {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -41,6 +54,7 @@ export function loadPrefs(): Prefs {
       theme: parsed.theme === 'light' || parsed.theme === 'dark' ? parsed.theme : DEFAULT_PREFS.theme,
       accent: accent ?? DEFAULT_PREFS.accent,
       density: parsed.density === 'compact' ? 'compact' : 'comfortable',
+      scale: normalizeScale(parsed.scale) ?? DEFAULT_PREFS.scale,
       grid: typeof parsed.grid === 'boolean' ? parsed.grid : DEFAULT_PREFS.grid,
     };
   } catch {
@@ -76,8 +90,11 @@ export function applyPrefs(prefs: Prefs): void {
   const root = document.documentElement;
   const accent = normalizeAccent(prefs.accent) ?? DEFAULT_PREFS.accent;
   const [r, g, b] = hexToRgb(accent);
+  const scale = normalizeScale(prefs.scale) ?? DEFAULT_PREFS.scale;
   root.dataset.theme = prefs.theme;
   root.dataset.density = prefs.density;
+  root.dataset.scale = String(scale);
+  root.style.setProperty('--ui-scale', supportsUiScale() ? String(scale / 100) : '1');
   root.dataset.grid = prefs.grid ? 'on' : 'off';
   root.style.setProperty('--accent', accent);
   root.style.setProperty('--accent-ink', contrastInk(accent));

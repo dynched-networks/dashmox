@@ -15,6 +15,10 @@ import './styles/console.css';
 import './styles/login.css';
 import './styles/responsive.css';
 import App from './App';
+import { applyPrefs, loadPrefs } from './lib/prefs';
+
+// Apply saved appearance before the first React paint so the scale does not jump on load.
+applyPrefs(loadPrefs());
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

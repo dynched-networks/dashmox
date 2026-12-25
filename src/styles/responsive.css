@@ -9,7 +9,7 @@
   .hero__watermark {
     right: -8px;
     bottom: -24px;
-    font-size: clamp(72px, 11vw, 132px);
+    font-size: clamp(72px, calc(var(--ui-screen-w) * 0.11), 132px);
     opacity: 0.55;
   }
   .hero__copy {
@@ -148,10 +148,10 @@
     padding: 0;
   }
   .modal-surface.wizard {
-    height: calc(100vh - 24px);
-    height: calc(100dvh - 24px);
-    max-height: calc(100vh - 24px);
-    max-height: calc(100dvh - 24px);
+    height: calc(var(--ui-screen-h) - 24px);
+    height: calc(var(--ui-screen-dh) - 24px);
+    max-height: calc(var(--ui-screen-h) - 24px);
+    max-height: calc(var(--ui-screen-dh) - 24px);
   }
   .wizard__shell {
     grid-template-columns: 1fr;

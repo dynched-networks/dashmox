@@ -4,10 +4,10 @@
 
 .modal-surface.wizard {
   width: min(1180px, 100%);
-  height: min(820px, calc(100vh - 48px));
-  height: min(820px, calc(100dvh - 48px));
-  max-height: calc(100vh - 48px);
-  max-height: calc(100dvh - 48px);
+  height: min(820px, calc(var(--ui-screen-h) - 48px));
+  height: min(820px, calc(var(--ui-screen-dh) - 48px));
+  max-height: calc(var(--ui-screen-h) - 48px);
+  max-height: calc(var(--ui-screen-dh) - 48px);
   padding: 0;
 }
 .wizard__shell {

@@ -3,11 +3,11 @@
    ========================================================================== */
 
 .modal-surface.console-modal {
-  width: min(1180px, 94vw);
-  height: min(780px, 88vh);
-  height: min(780px, 88dvh);
-  max-height: calc(100vh - 48px);
-  max-height: calc(100dvh - 48px);
+  width: min(1180px, calc(var(--ui-screen-w) * 0.94));
+  height: min(780px, calc(var(--ui-screen-h) * 0.88));
+  height: min(780px, calc(var(--ui-screen-dh) * 0.88));
+  max-height: calc(var(--ui-screen-h) - 48px);
+  max-height: calc(var(--ui-screen-dh) - 48px);
   padding: 0;
   background: var(--surface);
 }
@@ -368,9 +368,9 @@
 
 @media (max-width: 860px) {
   .modal-surface.console-modal {
-    width: calc(100vw - 24px);
-    height: calc(100dvh - 24px);
-    max-height: calc(100dvh - 24px);
+    width: calc(var(--ui-screen-w) - 24px);
+    height: calc(var(--ui-screen-dh) - 24px);
+    max-height: calc(var(--ui-screen-dh) - 24px);
   }
 }
 
@@ -379,10 +379,10 @@
     padding: 0;
   }
   .modal-surface.console-modal {
-    width: 100vw;
-    max-width: 100vw;
-    height: 100dvh;
-    max-height: 100dvh;
+    width: var(--ui-screen-w);
+    max-width: var(--ui-screen-w);
+    height: var(--ui-screen-dh);
+    max-height: var(--ui-screen-dh);
     border-radius: 0;
     border-top: none;
     border-bottom: none;

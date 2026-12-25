@@ -97,7 +97,7 @@
   top: 96px;
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 122px);
+  max-height: calc(var(--ui-screen-h) - 122px);
   padding: 16px 12px 12px;
 }
 .runs-panel__head {
@@ -243,7 +243,7 @@
 }
 .run-detail__head h2 {
   margin: 5px 0 0;
-  font-size: clamp(22px, 2.3vw, 30px);
+  font-size: clamp(22px, calc(var(--ui-screen-w) * 0.023), 30px);
   font-weight: 600;
   line-height: 1.08;
   letter-spacing: -0.04em;

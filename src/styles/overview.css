@@ -78,7 +78,7 @@
 }
 .hero h2 {
   margin: 14px 0 10px;
-  font-size: clamp(32px, 3.8vw, 54px);
+  font-size: clamp(32px, calc(var(--ui-screen-w) * 0.038), 54px);
   font-weight: 600;
   line-height: 0.98;
   letter-spacing: -0.055em;
@@ -102,7 +102,7 @@
   right: -10px;
   bottom: -34px;
   z-index: 1;
-  font-size: clamp(84px, 11.5vw, 176px);
+  font-size: clamp(84px, calc(var(--ui-screen-w) * 0.115), 176px);
   font-weight: 700;
   line-height: 1;
   letter-spacing: -0.07em;

@@ -307,10 +307,10 @@
 }
 .modal-surface.customize {
   width: min(410px, 100%);
-  height: 100vh;
-  height: 100dvh;
-  max-height: 100vh;
-  max-height: 100dvh;
+  height: var(--ui-screen-h);
+  height: var(--ui-screen-dh);
+  max-height: var(--ui-screen-h);
+  max-height: var(--ui-screen-dh);
   border-top: none;
   border-right: none;
   border-bottom: none;

@@ -15,6 +15,11 @@
   --radius-sm: 8px;
   --sidebar-w: 248px;
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* Dashboard scale. Viewport units are divided by the scale so zoomed panels still fill the window. */
+  --ui-scale: 1;
+  --ui-screen-w: calc(100vw / var(--ui-scale));
+  --ui-screen-h: calc(100vh / var(--ui-scale));
+  --ui-screen-dh: calc(100dvh / var(--ui-scale));
 }
 
 html[data-theme='dark'] {
@@ -105,10 +110,17 @@ html {
   text-rendering: optimizeLegibility;
 }
 
+/* Dashboard scale: same layout effect as browser zoom. Browsers without CSS zoom stay at 100%. */
+@supports (zoom: 0.5) {
+  html[data-scale] {
+    zoom: var(--ui-scale);
+  }
+}
+
 body {
   margin: 0;
   min-width: 320px;
-  min-height: 100vh;
+  min-height: var(--ui-screen-h);
   font-family: var(--font-display);
   background: var(--bg);
   color: var(--text);
@@ -1115,8 +1127,8 @@ html[data-theme='dark'] .segmented button.is-active {
 .modal-surface {
   display: flex;
   flex-direction: column;
-  max-height: calc(100vh - 48px);
-  max-height: calc(100dvh - 48px);
+  max-height: calc(var(--ui-screen-h) - 48px);
+  max-height: calc(var(--ui-screen-dh) - 48px);
   border-radius: 22px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
@@ -1175,7 +1187,7 @@ html[data-theme='dark'] .segmented button.is-active {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(360px, calc(100vw - 32px));
+  width: min(360px, calc(var(--ui-screen-w) - 32px));
   pointer-events: none;
 }
 .toast {
@@ -1238,7 +1250,7 @@ html[data-theme='dark'] .segmented button.is-active {
   z-index: 1;
   display: grid;
   place-items: center;
-  min-height: 100vh;
+  min-height: var(--ui-screen-h);
   padding: 24px;
 }
 .boot-card {

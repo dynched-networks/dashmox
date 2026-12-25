@@ -178,7 +178,7 @@
 .move-callout h2 {
   max-width: 560px;
   margin: 0;
-  font-size: clamp(24px, 2.5vw, 34px);
+  font-size: clamp(24px, calc(var(--ui-screen-w) * 0.025), 34px);
   font-weight: 600;
   line-height: 1.05;
   letter-spacing: -0.045em;

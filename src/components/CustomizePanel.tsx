@@ -1,5 +1,5 @@
 import { Check, RotateCcw, X } from 'lucide-react';
-import { ACCENT_PRESETS, DEFAULT_PREFS, normalizeAccent, type Prefs, type ThemeName } from '../lib/prefs';
+import { ACCENT_PRESETS, DEFAULT_PREFS, UI_SCALES, normalizeAccent, supportsUiScale, type Prefs, type ThemeName } from '../lib/prefs';
 import { Modal } from './Modal';
 
 interface CustomizePanelProps {
@@ -17,6 +17,7 @@ const THEMES: Array<{ id: ThemeName; name: string; note: string }> = [
 
 export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: CustomizePanelProps) {
   const isPreset = ACCENT_PRESETS.some((preset) => preset.color === prefs.accent);
+  const scaleSupported = supportsUiScale();
   return (
     <Modal open={open} onClose={onClose} drawer className="customize" label="Customize dashboard appearance">
       <header className="panel-head">
@@ -126,6 +127,28 @@ export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: Cust
                 aria-pressed={prefs.density === density}
               >
                 {density === 'comfortable' ? 'Comfortable' : 'Compact'}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="customize__section">
+          <div className="customize__heading">
+            <h3>Scale</h3>
+            <span>{scaleSupported ? 'Zoom the whole dashboard in or out' : 'Dashboard scale is not supported in this browser'}</span>
+          </div>
+          <div className="segmented segmented--wide">
+            {UI_SCALES.map((scale) => (
+              <button
+                key={scale}
+                type="button"
+                className={prefs.scale === scale ? 'is-active' : ''}
+                onClick={() => onChange({ ...prefs, scale })}
+                disabled={!scaleSupported}
+                aria-pressed={prefs.scale === scale}
+                aria-label={`Set dashboard scale to ${scale}%`}
+              >
+                {scale}%
               </button>
             ))}
           </div>

@@ -4,6 +4,32 @@ A customizable Proxmox VE dashboard with a focused migration feature: move every
 
 Dashmox is an initial proof of concept. It runs as a single Docker container and starts in a built-in demo mode, so you can try every screen before connecting a real cluster. A sign-in page protects the cockpit with one admin password.
 
+## Screenshots
+
+Every screenshot comes from the built-in demo cluster, Northstar, at the default 90% scale. The desktop screenshots use the dark theme unless noted.
+
+![Cluster overview: quorum is holding, 3 nodes online, and workload group shortcuts](docs/screenshots/overview.png)
+
+| Virtual machines | Storage devices |
+| --- | --- |
+| ![Virtual machines: workload groups and the cluster guest inventory](docs/screenshots/virtual-machines.png) | ![Storage devices with ceph-hdd expanded to show its guest list](docs/screenshots/storage-devices.png) |
+
+| Storage move: Review step | Host migration: Review step |
+| --- | --- |
+| ![Storage move wizard on the Review step: 10 disks across 5 VMs to ceph-nvme](docs/screenshots/storage-move-wizard.png) | ![Host migration wizard on the Review step: 3 VMs move to pve-01 and 2 VMs are already there](docs/screenshots/host-migration-wizard.png) |
+
+| Storage move in progress | Storage move finished |
+| --- | --- |
+| ![A demo storage move running on the Migrations page, 4 of 10 disks complete](docs/screenshots/migration-running.png) | ![A finished demo storage move on the Migrations page, 10 of 10 disks complete](docs/screenshots/migration-complete.png) |
+
+| Customize | Light theme |
+| --- | --- |
+| ![The Customize drawer with theme, accent color, density, scale, and grid settings](docs/screenshots/customize.png) | ![Cluster overview in the light theme](docs/screenshots/overview-light.png) |
+
+| Phone: overview | Phone: storage | Phone: migrations |
+| --- | --- | --- |
+| ![Cluster overview on a 390 px wide phone screen](docs/screenshots/mobile-overview.png) | ![Storage devices on a 390 px wide phone screen](docs/screenshots/mobile-storage.png) | ![A finished storage move on a 390 px wide phone screen](docs/screenshots/mobile-migrations.png) |
+
 ## What it does
 
 - **Cluster overview** — quorum, nodes and their Proxmox versions, CPU, memory, storage totals, workload shortcuts, recent moves, and calm states for planned offline nodes. In live mode Dashmox caches each node's version for up to 5 minutes; an offline node keeps its last known version, and a node without a reported version shows `PVE unknown`.
@@ -287,11 +313,12 @@ Example host migration plan request:
 ## Project structure
 
 ```
-server/          Express API, Proxmox client, planner, runner, demo engine
-shared/          Types and shared rules used by the API and UI
-src/             React UI, pages, components, browser-local state
-src/styles/      Hand-written CSS (themes, layout, responsive rules)
-Dockerfile       Multi-stage build for the single container
+server/           Express API, Proxmox client, planner, runner, demo engine
+shared/           Types and shared rules used by the API and UI
+src/              React UI, pages, components, browser-local state
+src/styles/       Hand-written CSS (themes, layout, responsive rules)
+docs/screenshots/ README screenshots taken from the demo cluster
+Dockerfile        Multi-stage build for the single container
 docker-compose.yml
 ```
 

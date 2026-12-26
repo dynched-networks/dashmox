@@ -45,12 +45,10 @@ export function LoginPage({ notice, onSignedIn }: LoginPageProps) {
       <div className="login-card">
         <div className="login-card__head">
           <div className="login-brand">
-            <LogoMark size={56} />
-            <div className="login-brand__text">
-              <span className="brand__name login-brand__name">
-                dashmox<span>.</span>
-              </span>
-            </div>
+            <LogoMark size={56} decorative />
+            <span className="brand__name login-brand__name">
+              dashmox<span>.</span>
+            </span>
           </div>
         </div>
 

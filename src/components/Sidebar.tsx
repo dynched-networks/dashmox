@@ -33,11 +33,9 @@ export function Sidebar({
   return (
     <aside className="sidebar">
       <button type="button" className="brand" onClick={() => onNavigate('overview')} aria-label="Dashmox overview">
-        <LogoMark size={42} />
-        <span className="brand__text">
-          <span className="brand__name">
-            dashmox<span>.</span>
-          </span>
+        <LogoMark size={42} decorative />
+        <span className="brand__name">
+          dashmox<span>.</span>
         </span>
       </button>
 

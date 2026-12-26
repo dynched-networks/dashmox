@@ -37,12 +37,6 @@
   text-align: left;
   border-radius: 12px;
 }
-.brand__text {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
 .sidebar__label {
   margin: 34px 10px 10px;
   font-family: var(--font-mono);

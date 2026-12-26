@@ -35,12 +35,6 @@
   align-items: center;
   gap: 14px;
 }
-.login-brand__text {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
 .login-brand__name {
   font-size: 28px;
 }

@@ -37,7 +37,7 @@ function BootScreen() {
     <div className="boot-screen">
       <div className="boot-card">
         <div className="boot-mark">
-          <LogoMark size={68} />
+          <LogoMark size={68} decorative />
         </div>
         <span className="brand__name boot-name">
           dashmox<span>.</span>

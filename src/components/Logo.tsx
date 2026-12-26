@@ -17,7 +17,7 @@ const PROXMOX_X_LEFT_RIGHT =
 const ORANGE = '#e57000';
 const LIGHT = '#f4f1ea';
 
-export function LogoMark({ size = 42 }: { size?: number }) {
+export function LogoMark({ size = 42, decorative = false }: { size?: number; decorative?: boolean }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const tileGrad = `dm-logo-tile-${uid}`;
   const tileGlow = `dm-logo-glow-${uid}`;
@@ -29,8 +29,9 @@ export function LogoMark({ size = 42 }: { size?: number }) {
       height={size}
       viewBox="0 0 64 64"
       fill="none"
-      role="img"
-      aria-label="Dashmox"
+      role={decorative ? undefined : 'img'}
+      aria-label={decorative ? undefined : 'Dashmox'}
+      aria-hidden={decorative ? true : undefined}
       className="logo-mark"
     >
       <defs>

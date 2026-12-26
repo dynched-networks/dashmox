@@ -9,6 +9,10 @@ import type {
   Overview,
   PlanFacts,
   PlanRequest,
+  SnapshotDeleteFact,
+  SnapshotDeleteOutcome,
+  SnapshotDeleteTarget,
+  SnapshotListResult,
 } from '../shared/types.js';
 
 export interface JobHooks {
@@ -47,4 +51,10 @@ export interface StorageEngine {
   collectDeleteFacts(vmIds: number[]): Promise<GuestDeleteFact[]>;
   /** Delete one guest and its attached disks. Failures are returned, not thrown. */
   deleteGuest(fact: GuestDeleteFact): Promise<GuestDeleteOutcome>;
+  /** List every guest snapshot in the cluster. */
+  collectSnapshots(): Promise<SnapshotListResult>;
+  /** Check snapshot delete targets against fresh cluster facts. */
+  collectSnapshotDeleteFacts(targets: SnapshotDeleteTarget[]): Promise<SnapshotDeleteFact[]>;
+  /** Delete one snapshot. Failures are returned, not thrown. */
+  deleteSnapshot(fact: SnapshotDeleteFact): Promise<SnapshotDeleteOutcome>;
 }

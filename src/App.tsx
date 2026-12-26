@@ -543,7 +543,14 @@ export default function App() {
               notify={notify}
             />
           )}
-          {view === 'storage' && <StoragePage overview={overview} onOpenWizard={() => openWizard([])} />}
+          {view === 'storage' && (
+            <StoragePage
+              overview={overview}
+              onOpenWizard={() => openWizard([])}
+              onSnapshotsDeleted={() => void refreshOverview(true)}
+              notify={notify}
+            />
+          )}
           {view === 'migrations' && (
             <MigrationsPage
               overview={overview}

@@ -11,10 +11,17 @@ import type {
   Overview,
   PlanFacts,
   PlanRequest,
+  SnapshotDeleteFact,
+  SnapshotDeleteOutcome,
+  SnapshotDeleteTarget,
+  SnapshotInfo,
+  SnapshotListResult,
+  SnapshotSkipInfo,
   StorageNodeStatus,
   VmInfo,
   VmPlanFact,
   VmStatus,
+  VmType,
 } from '../shared/types.js';
 import type { JobHooks, JobResult, StorageEngine } from './engine.js';
 import { MoveError, cancelledError, errorMessage, isCancelledError } from './errors.js';
@@ -67,6 +74,78 @@ function normalizeVmStatus(value: unknown): VmStatus {
 function normalizeNodeStatus(value: unknown): NodeStatus {
   const status = String(value ?? '').toLowerCase();
   return status === 'online' || status === 'offline' ? status : 'unknown';
+}
+
+interface ClusterGuestResource {
+  vmid: number;
+  name: string;
+  type: VmType;
+  status: VmStatus;
+  node: string;
+  template: boolean;
+  lock: string | null;
+}
+
+/** Read guest rows and node statuses from one cluster/resources response. */
+function readClusterGuests(resources: RawObj[]): {
+  guests: ClusterGuestResource[];
+  nodeStatuses: Map<string, NodeStatus>;
+} {
+  const nodeStatuses = new Map<string, NodeStatus>();
+  const guests: ClusterGuestResource[] = [];
+  for (const resource of resources) {
+    if (resource.type === 'node') {
+      const name =
+        typeof resource.node === 'string' ? resource.node : typeof resource.name === 'string' ? resource.name : '';
+      if (name) nodeStatuses.set(name, normalizeNodeStatus(resource.status));
+    } else if (resource.type === 'qemu' || resource.type === 'lxc') {
+      const vmid = asNumber(resource.vmid, 0);
+      if (vmid <= 0) continue;
+      guests.push({
+        vmid,
+        name: typeof resource.name === 'string' && resource.name ? resource.name : `VM ${vmid}`,
+        type: resource.type === 'lxc' ? 'lxc' : 'qemu',
+        status: normalizeVmStatus(resource.status),
+        node: String(resource.node ?? ''),
+        template: asBool(resource.template),
+        lock: typeof resource.lock === 'string' && resource.lock.trim() ? resource.lock.trim() : null,
+      });
+    }
+  }
+  return { guests, nodeStatuses };
+}
+
+/** Snapshot API path for a guest, or for one snapshot when a name is given. */
+function snapshotPath(node: string, vmType: VmType, vmid: number, name?: string): string {
+  const base = `/nodes/${enc(node)}/${vmType === 'lxc' ? 'lxc' : 'qemu'}/${vmid}/snapshot`;
+  return name === undefined ? base : `${base}/${enc(name)}`;
+}
+
+/** Convert one Proxmox snapshot list entry. The pseudo-entry "current" is not a snapshot. */
+function parseSnapshotEntry(
+  item: RawObj,
+  guest: { vmid: number; vmName: string; vmType: VmType; node: string },
+): SnapshotInfo | null {
+  const name = typeof item.name === 'string' ? item.name.trim() : '';
+  if (!name || name === 'current') return null;
+  const snaptime =
+    typeof item.snaptime === 'number' && Number.isFinite(item.snaptime) && item.snaptime > 0
+      ? Math.round(item.snaptime)
+      : null;
+  const description =
+    typeof item.description === 'string' && item.description.trim() ? item.description.trim() : null;
+  const snapstate = typeof item.snapstate === 'string' ? item.snapstate : '';
+  return {
+    vmid: guest.vmid,
+    vmName: guest.vmName,
+    vmType: guest.vmType,
+    node: guest.node,
+    name,
+    description,
+    snaptime,
+    vmstate: asBool(item.vmstate),
+    ...(snapstate && snapstate !== 'ok' ? { incomplete: true } : {}),
+  };
 }
 
 function parseTags(value: unknown): string[] {
@@ -370,20 +449,11 @@ export class ProxmoxEngine implements StorageEngine {
 
   async collectDeleteFacts(vmIds: number[]): Promise<GuestDeleteFact[]> {
     const resources = arr(await this.client.get<unknown>('/cluster/resources')).map(obj);
-    const nodeStatuses = new Map<string, NodeStatus>();
-    const guests = new Map<number, RawObj>();
-    for (const resource of resources) {
-      if (resource.type === 'node') {
-        const name = typeof resource.node === 'string' ? resource.node : typeof resource.name === 'string' ? resource.name : '';
-        if (name) nodeStatuses.set(name, normalizeNodeStatus(resource.status));
-      } else if (resource.type === 'qemu' || resource.type === 'lxc') {
-        const vmid = asNumber(resource.vmid, 0);
-        if (vmid > 0) guests.set(vmid, resource);
-      }
-    }
+    const { guests, nodeStatuses } = readClusterGuests(resources);
+    const byId = new Map(guests.map((guest) => [guest.vmid, guest]));
     return vmIds.map((vmid): GuestDeleteFact => {
-      const resource = guests.get(vmid);
-      if (!resource) {
+      const guest = byId.get(vmid);
+      if (!guest) {
         return {
           vmid,
           name: `VM ${vmid}`,
@@ -395,15 +465,14 @@ export class ProxmoxEngine implements StorageEngine {
           missing: true,
         };
       }
-      const node = String(resource.node ?? '');
       return {
         vmid,
-        name: typeof resource.name === 'string' && resource.name ? resource.name : `VM ${vmid}`,
-        node,
-        type: resource.type === 'lxc' ? 'lxc' : 'qemu',
-        status: normalizeVmStatus(resource.status),
-        lock: typeof resource.lock === 'string' && resource.lock.trim() ? resource.lock.trim() : null,
-        nodeStatus: node ? (nodeStatuses.get(node) ?? 'unknown') : 'unknown',
+        name: guest.name,
+        node: guest.node,
+        type: guest.type,
+        status: guest.status,
+        lock: guest.lock,
+        nodeStatus: guest.node ? (nodeStatuses.get(guest.node) ?? 'unknown') : 'unknown',
       };
     });
   }
@@ -427,43 +496,187 @@ export class ProxmoxEngine implements StorageEngine {
           error: 'Proxmox did not return a task ID for this delete. Check the task list in Proxmox before you try again.',
         };
       }
-      const upid = upidRaw.trim();
-      const exit = await this.waitForDeleteTask(fact.node, upid);
+      const result = await this.runDeleteTask(
+        fact.node,
+        upidRaw.trim(),
+        2,
+        'Proxmox finished the delete with warnings. Some disks may not have been removed. Check the task log in Proxmox.',
+      );
       // The guest is gone (or in an unknown state), so read its storage list again next time.
       this.vmStorageCache.delete(fact.vmid);
-      if (exit === 'OK') return { ...base, ok: true, warning: null, error: null };
-      const log = await this.fetchTaskLog(fact.node, upid).catch(() => null);
-      if (exit.startsWith('WARNINGS')) {
-        return {
-          ...base,
-          ok: true,
-          warning:
-            'Proxmox finished the delete with warnings. Some disks may not have been removed. Check the task log in Proxmox.',
-          error: null,
-        };
-      }
-      const tail = log
-        ? log
-            .split('\n')
-            .map((line) => line.trim())
-            .filter(Boolean)
-            .slice(-1)[0]
-        : null;
-      return {
-        ...base,
-        ok: false,
-        warning: null,
-        error: `Proxmox task failed: ${exit || 'no exit status'}${tail ? ` (${tail})` : ''}`,
-      };
+      return { ...base, ...result };
     } catch (error) {
       return { ...base, ok: false, warning: null, error: errorMessage(error) };
     }
   }
 
+  /**
+   * Read the snapshot list of each guest on an online node. Templates cannot
+   * have snapshots. Guests on offline nodes, and guests whose list fails, are
+   * reported in `skipped` so the list stays complete for the rest.
+   */
+  async collectSnapshots(): Promise<SnapshotListResult> {
+    const resources = arr(await this.client.get<unknown>('/cluster/resources')).map(obj);
+    const { guests, nodeStatuses } = readClusterGuests(resources);
+    const snapshots: SnapshotInfo[] = [];
+    const skipped: SnapshotSkipInfo[] = [];
+    await mapWithLimit(guests, 8, async (guest) => {
+      if (guest.template) return;
+      const base = { vmid: guest.vmid, vmName: guest.name, vmType: guest.type, node: guest.node };
+      const status = guest.node ? (nodeStatuses.get(guest.node) ?? 'unknown') : 'unknown';
+      if (status !== 'online') {
+        skipped.push({ ...base, reason: 'Node is not online.', nodeOffline: true });
+        return;
+      }
+      try {
+        const raw = arr(await this.client.get<unknown>(snapshotPath(guest.node, guest.type, guest.vmid))).map(obj);
+        for (const item of raw) {
+          const snapshot = parseSnapshotEntry(item, {
+            vmid: base.vmid,
+            vmName: base.vmName,
+            vmType: base.vmType,
+            node: base.node,
+          });
+          if (snapshot) snapshots.push(snapshot);
+        }
+      } catch (error) {
+        skipped.push({ ...base, reason: errorMessage(error) });
+      }
+    });
+    snapshots.sort(
+      (a, b) =>
+        (b.snaptime ?? 0) - (a.snaptime ?? 0) ||
+        a.vmName.localeCompare(b.vmName) ||
+        a.name.localeCompare(b.name),
+    );
+    skipped.sort((a, b) => a.vmid - b.vmid);
+    return { snapshots, skipped, generatedAt: new Date().toISOString() };
+  }
+
+  async collectSnapshotDeleteFacts(targets: SnapshotDeleteTarget[]): Promise<SnapshotDeleteFact[]> {
+    const resources = arr(await this.client.get<unknown>('/cluster/resources')).map(obj);
+    const { guests, nodeStatuses } = readClusterGuests(resources);
+    const byId = new Map(guests.map((guest) => [guest.vmid, guest]));
+    // One snapshot list read per guest, even when the request has several snapshots of that guest.
+    const snapshotNames = new Map<number, { names: Set<string> } | { error: string }>();
+    const facts: SnapshotDeleteFact[] = [];
+    for (const target of targets) {
+      const guest = byId.get(target.vmid);
+      if (!guest) {
+        facts.push({
+          vmid: target.vmid,
+          vmName: `VM ${target.vmid}`,
+          vmType: 'qemu',
+          node: '',
+          snapshotName: target.name,
+          lock: null,
+          nodeStatus: 'unknown',
+          missingGuest: true,
+        });
+        continue;
+      }
+      const nodeStatus = guest.node ? (nodeStatuses.get(guest.node) ?? 'unknown') : 'unknown';
+      const base = {
+        vmid: guest.vmid,
+        vmName: guest.name,
+        vmType: guest.type,
+        node: guest.node,
+        snapshotName: target.name,
+        lock: guest.lock,
+        nodeStatus,
+      };
+      if (nodeStatus !== 'online') {
+        facts.push(base);
+        continue;
+      }
+      let cached = snapshotNames.get(target.vmid);
+      if (!cached) {
+        try {
+          const raw = arr(await this.client.get<unknown>(snapshotPath(guest.node, guest.type, guest.vmid))).map(obj);
+          cached = {
+            names: new Set(
+              raw
+                .map((item) => (typeof item.name === 'string' ? item.name.trim() : ''))
+                .filter((name) => name.length > 0 && name !== 'current'),
+            ),
+          };
+        } catch (error) {
+          cached = { error: errorMessage(error) };
+        }
+        snapshotNames.set(target.vmid, cached);
+      }
+      if ('error' in cached) facts.push({ ...base, readError: cached.error });
+      else if (!cached.names.has(target.name)) facts.push({ ...base, missingSnapshot: true });
+      else facts.push(base);
+    }
+    return facts;
+  }
+
+  /**
+   * Delete one snapshot. Proxmox merges the snapshot disks and keeps the current
+   * guest state. `force` stays off, so a failed volume delete is reported as an error.
+   */
+  async deleteSnapshot(fact: SnapshotDeleteFact): Promise<SnapshotDeleteOutcome> {
+    const base = {
+      vmid: fact.vmid,
+      vmName: fact.vmName,
+      vmType: fact.vmType,
+      node: fact.node,
+      snapshotName: fact.snapshotName,
+    };
+    const path = snapshotPath(fact.node, fact.vmType, fact.vmid, fact.snapshotName);
+    try {
+      const upidRaw = await this.client.delete<unknown>(path);
+      if (typeof upidRaw !== 'string' || !upidRaw.trim()) {
+        return {
+          ...base,
+          ok: false,
+          warning: null,
+          error: 'Proxmox did not return a task ID for this snapshot delete. Check the task list in Proxmox before you continue.',
+        };
+      }
+      // A snapshot merge can run for a long time on large disks, so wait up to 15 minutes.
+      const result = await this.runDeleteTask(
+        fact.node,
+        upidRaw.trim(),
+        15,
+        'Proxmox finished the snapshot delete with warnings. Some snapshot data may stay on storage. Check the task log in Proxmox.',
+      );
+      return { ...base, ...result };
+    } catch (error) {
+      return { ...base, ok: false, warning: null, error: errorMessage(error) };
+    }
+  }
+
+  /** Wait for a Proxmox delete task and turn its exit status and log into a delete result. */
+  private async runDeleteTask(
+    node: string,
+    upid: string,
+    timeoutMinutes: number,
+    warningText: string,
+  ): Promise<Pick<GuestDeleteOutcome, 'ok' | 'warning' | 'error'>> {
+    const exit = await this.waitForDeleteTask(node, upid, timeoutMinutes);
+    if (exit === 'OK') return { ok: true, warning: null, error: null };
+    if (exit.startsWith('WARNINGS')) return { ok: true, warning: warningText, error: null };
+    const log = await this.fetchTaskLog(node, upid).catch(() => null);
+    const tail = log
+      ? log
+          .split('\n')
+          .map((line) => line.trim())
+          .filter(Boolean)
+          .slice(-1)[0]
+      : null;
+    return {
+      ok: false,
+      warning: null,
+      error: `Proxmox task failed: ${exit || 'no exit status'}${tail ? ` (${tail})` : ''}`,
+    };
+  }
+
   /** Poll a Proxmox delete task until it stops and return its exit status. */
-  private async waitForDeleteTask(node: string, upid: string): Promise<string> {
+  private async waitForDeleteTask(node: string, upid: string, timeoutMinutes: number): Promise<string> {
     const taskUrl = `/nodes/${enc(node)}/tasks/${enc(upid)}/status`;
-    const deadline = Date.now() + 2 * 60_000;
+    const deadline = Date.now() + timeoutMinutes * 60_000;
     while (true) {
       const status = obj(await this.client.get<unknown>(taskUrl));
       if (status.status === 'stopped') {
@@ -471,7 +684,7 @@ export class ProxmoxEngine implements StorageEngine {
       }
       if (Date.now() > deadline) {
         throw new MoveError(
-          `Proxmox is still running task ${upid} after 2 minutes. Check the task list in Proxmox before you continue.`,
+          `Proxmox is still running task ${upid} after ${timeoutMinutes} minutes. Check the task list in Proxmox before you continue.`,
         );
       }
       await sleep(750);

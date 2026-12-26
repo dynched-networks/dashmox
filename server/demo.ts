@@ -10,6 +10,11 @@ import type {
   Overview,
   PlanFacts,
   PlanRequest,
+  SnapshotDeleteFact,
+  SnapshotDeleteOutcome,
+  SnapshotDeleteTarget,
+  SnapshotInfo,
+  SnapshotListResult,
   VmDiskFact,
   VmInfo,
   VmPlanFact,
@@ -186,7 +191,7 @@ interface VmSeed {
   status: 'running' | 'stopped';
   type?: VmType;
   template?: boolean;
-  snapshots?: number;
+  snapshots?: Array<{ name: string; description?: string; ageHours: number; vmstate?: boolean }>;
   cpuLoad: number | null;
   maxcpu: number;
   memGiB: number;
@@ -225,7 +230,7 @@ const VM_SEEDS: VmSeed[] = [
     name: 'orders-api',
     node: 'pve-02',
     status: 'running',
-    snapshots: 1,
+    snapshots: [{ name: 'pre-upgrade', description: 'Before app upgrade to 4.2', ageHours: 24 * 30 }],
     cpuLoad: 0.41,
     maxcpu: 8,
     memGiB: 17.2,
@@ -280,6 +285,7 @@ const VM_SEEDS: VmSeed[] = [
     name: 'worker-pool',
     node: 'pve-01',
     status: 'stopped',
+    snapshots: [{ name: 'before-rebuild', description: 'Before OS rebuild', ageHours: 24 * 19 }],
     cpuLoad: null,
     maxcpu: 8,
     memGiB: 0,
@@ -316,7 +322,10 @@ const VM_SEEDS: VmSeed[] = [
     name: 'object-store',
     node: 'pve-01',
     status: 'running',
-    snapshots: 2,
+    snapshots: [
+      { name: 'weekly-2026-12-14', description: 'Weekly snapshot before log cleanup', ageHours: 24 * 11 },
+      { name: 'weekly-2026-12-21', description: 'Before bucket policy change', ageHours: 24 * 4, vmstate: true },
+    ],
     cpuLoad: 0.38,
     maxcpu: 8,
     memGiB: 19.8,
@@ -365,6 +374,7 @@ const VM_SEEDS: VmSeed[] = [
     name: 'staging-app',
     node: 'pve-02',
     status: 'stopped',
+    snapshots: [{ name: 'release-2026-12', description: 'Before December release', ageHours: 24 * 7 }],
     cpuLoad: null,
     maxcpu: 4,
     memGiB: 0,
@@ -419,6 +429,7 @@ const VM_SEEDS: VmSeed[] = [
     node: 'pve-03',
     status: 'running',
     type: 'lxc',
+    snapshots: [{ name: 'pre-update', description: 'Before AdGuard Home update', ageHours: 24 * 2 }],
     cpuLoad: 0.04,
     maxcpu: 1,
     memGiB: 0.42,
@@ -432,6 +443,14 @@ const VM_SEEDS: VmSeed[] = [
   },
 ];
 
+interface DemoSnapshot {
+  name: string;
+  description: string | null;
+  /** Creation time in Unix seconds. */
+  snaptime: number;
+  vmstate: boolean;
+}
+
 interface DemoVm {
   fact: VmPlanFact;
   cpuLoad: number | null;
@@ -444,6 +463,7 @@ interface DemoVm {
   usedRatio: number;
   lxcMaxDisk: number | null;
   lxcStorage: string | null;
+  snapshotList: DemoSnapshot[];
 }
 
 function makeDisk(
@@ -472,6 +492,13 @@ function createVm(seed: VmSeed): DemoVm {
       makeDisk(seed.vmid, key, storage, sizeBytes, unused ?? false),
     ) ?? [];
   const status: VmStatus = seed.status;
+  const now = Date.now();
+  const snapshotList: DemoSnapshot[] = (seed.snapshots ?? []).map((snapshot) => ({
+    name: snapshot.name,
+    description: snapshot.description ?? null,
+    snaptime: Math.round((now - snapshot.ageHours * 3_600_000) / 1000),
+    vmstate: snapshot.vmstate ?? false,
+  }));
   return {
     fact: {
       vmid: seed.vmid,
@@ -482,7 +509,7 @@ function createVm(seed: VmSeed): DemoVm {
       template,
       maxmem: g(seed.maxmemGiB),
       disks,
-      snapshots: seed.snapshots ?? 0,
+      snapshots: snapshotList.length,
     },
     cpuLoad: seed.cpuLoad,
     maxcpu: seed.maxcpu,
@@ -494,6 +521,7 @@ function createVm(seed: VmSeed): DemoVm {
     usedRatio: seed.usedRatio,
     lxcMaxDisk: seed.lxcDiskGiB ? g(seed.lxcDiskGiB) : null,
     lxcStorage: seed.lxcStorage ?? null,
+    snapshotList,
   };
 }
 
@@ -707,6 +735,87 @@ export class DemoEngine implements StorageEngine {
       this.adjustStorage(vm.lxcStorage, vm.fact.node, -vm.lxcMaxDisk);
     }
     this.vms.splice(index, 1);
+    return { ...base, ok: true, warning: null, error: null };
+  }
+
+  async collectSnapshots(): Promise<SnapshotListResult> {
+    const snapshots: SnapshotInfo[] = [];
+    for (const vm of this.vms) {
+      for (const snapshot of vm.snapshotList) {
+        snapshots.push({
+          vmid: vm.fact.vmid,
+          vmName: vm.fact.name,
+          vmType: vm.fact.type,
+          node: vm.fact.node,
+          name: snapshot.name,
+          description: snapshot.description,
+          snaptime: snapshot.snaptime,
+          vmstate: snapshot.vmstate,
+        });
+      }
+    }
+    snapshots.sort(
+      (a, b) =>
+        (b.snaptime ?? 0) - (a.snaptime ?? 0) ||
+        a.vmName.localeCompare(b.vmName) ||
+        a.name.localeCompare(b.name),
+    );
+    return { snapshots, skipped: [], generatedAt: new Date().toISOString() };
+  }
+
+  async collectSnapshotDeleteFacts(targets: SnapshotDeleteTarget[]): Promise<SnapshotDeleteFact[]> {
+    return targets.map((target): SnapshotDeleteFact => {
+      const vm = this.vms.find((candidate) => candidate.fact.vmid === target.vmid);
+      if (!vm) {
+        return {
+          vmid: target.vmid,
+          vmName: `VM ${target.vmid}`,
+          vmType: 'qemu',
+          node: '',
+          snapshotName: target.name,
+          lock: null,
+          nodeStatus: 'unknown',
+          missingGuest: true,
+        };
+      }
+      const base = {
+        vmid: target.vmid,
+        vmName: vm.fact.name,
+        vmType: vm.fact.type,
+        node: vm.fact.node,
+        snapshotName: target.name,
+        lock: null,
+        nodeStatus: 'online' as const,
+      };
+      return vm.snapshotList.some((snapshot) => snapshot.name === target.name)
+        ? base
+        : { ...base, missingSnapshot: true };
+    });
+  }
+
+  async deleteSnapshot(fact: SnapshotDeleteFact): Promise<SnapshotDeleteOutcome> {
+    // Simulated task time, so the UI shows its busy state.
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const base = {
+      vmid: fact.vmid,
+      vmName: fact.vmName,
+      vmType: fact.vmType,
+      node: fact.node,
+      snapshotName: fact.snapshotName,
+    };
+    const vm = this.vms.find((candidate) => candidate.fact.vmid === fact.vmid);
+    if (!vm) return { ...base, ok: false, warning: null, error: `Guest ${fact.vmid} is not in the cluster.` };
+    const index = vm.snapshotList.findIndex((snapshot) => snapshot.name === fact.snapshotName);
+    if (index < 0) {
+      return {
+        ...base,
+        ok: false,
+        warning: null,
+        error: `Snapshot "${fact.snapshotName}" does not exist on ${vm.fact.name}.`,
+      };
+    }
+    vm.snapshotList.splice(index, 1);
+    vm.fact.snapshots = vm.snapshotList.length;
     return { ...base, ok: true, warning: null, error: null };
   }
 

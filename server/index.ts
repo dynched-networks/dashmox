@@ -7,13 +7,16 @@ import type { NextFunction, Request, Response } from 'express';
 import { validateConsoleTargetInput } from '../shared/console.js';
 import { deleteGuestBlockers } from '../shared/deletions.js';
 import { normalizeClusterName, validateClusterNodeSettingsInput } from '../shared/settings.js';
+import { snapshotDeleteBlockers } from '../shared/snapshots.js';
 import type {
   DeleteGuestsResponse,
+  DeleteSnapshotsResponse,
   GuestDeleteOutcome,
   HostMigrationJob,
   HostMigrationRun,
   MigrationJob,
   MigrationRun,
+  SnapshotDeleteOutcome,
 } from '../shared/types.js';
 import {
   AuthManager,
@@ -38,6 +41,7 @@ import {
 import { ProxmoxClient } from './proxmox-client.js';
 import { ProxmoxEngine } from './proxmox.js';
 import { MigrationRunner } from './runner.js';
+import { normalizeSnapshotDeleteTargets } from './snapshots.js';
 import { SettingsConflictError, SettingsStore } from './settings.js';
 import { RunStore } from './store.js';
 
@@ -195,6 +199,32 @@ app.post('/api/vms/delete', async (req, res) => {
     results.push(await engine.deleteGuest(fact));
   }
   const response: DeleteGuestsResponse = { results };
+  res.json(response);
+});
+
+app.get('/api/snapshots', async (_req, res) => {
+  res.json(await engine.collectSnapshots());
+});
+
+app.post('/api/snapshots/delete', async (req, res) => {
+  const targets = normalizeSnapshotDeleteTargets(req.body);
+  // Always re-read cluster state, then block the whole request when any snapshot cannot be deleted.
+  const facts = await engine.collectSnapshotDeleteFacts(targets);
+  const activeVmIds = activeRunVmIds(store.all());
+  const blockers = facts.flatMap((fact) => snapshotDeleteBlockers(fact, activeVmIds.has(fact.vmid)));
+  if (blockers.length > 0) {
+    res.status(409).json({
+      error: `Delete blocked: ${blockers[0]}`,
+      blockers,
+    });
+    return;
+  }
+  // Delete one snapshot at a time. A failed snapshot does not stop the remaining deletes.
+  const results: SnapshotDeleteOutcome[] = [];
+  for (const fact of facts) {
+    results.push(await engine.deleteSnapshot(fact));
+  }
+  const response: DeleteSnapshotsResponse = { results };
   res.json(response);
 });
 

@@ -365,6 +365,73 @@ export interface DeleteGuestsResponse {
   results: GuestDeleteOutcome[];
 }
 
+export interface SnapshotInfo {
+  vmid: number;
+  vmName: string;
+  vmType: VmType;
+  node: string;
+  name: string;
+  description: string | null;
+  /** Snapshot creation time in Unix seconds. null when Proxmox did not report it. */
+  snaptime: number | null;
+  /** True when the snapshot includes RAM state. */
+  vmstate: boolean;
+  /** True when the snapshot is incomplete, for example after a failed create. */
+  incomplete?: boolean;
+}
+
+export interface SnapshotSkipInfo {
+  vmid: number;
+  vmName: string;
+  vmType: VmType;
+  node: string;
+  reason: string;
+  /** True when the guest node was not online, so Dashmox did not ask for its snapshots. */
+  nodeOffline?: boolean;
+}
+
+export interface SnapshotListResult {
+  snapshots: SnapshotInfo[];
+  /** Guests whose snapshot list could not be read, for example on an offline node. */
+  skipped: SnapshotSkipInfo[];
+  generatedAt: string;
+}
+
+export interface SnapshotDeleteTarget {
+  vmid: number;
+  name: string;
+}
+
+export interface SnapshotDeleteFact {
+  vmid: number;
+  vmName: string;
+  vmType: VmType;
+  node: string;
+  snapshotName: string;
+  /** Proxmox lock name (for example "backup") when the guest is locked. */
+  lock: string | null;
+  nodeStatus: NodeStatus;
+  missingGuest?: boolean;
+  missingSnapshot?: boolean;
+  readError?: string;
+}
+
+export interface SnapshotDeleteOutcome {
+  vmid: number;
+  vmName: string;
+  vmType: VmType;
+  node: string;
+  snapshotName: string;
+  /** True when Proxmox finished the delete task, with or without warnings. */
+  ok: boolean;
+  warning: string | null;
+  error: string | null;
+}
+
+export interface DeleteSnapshotsResponse {
+  results: SnapshotDeleteOutcome[];
+}
+
 export interface ApiErrorBody {
   error: string;
   plan?: MigrationPlan;

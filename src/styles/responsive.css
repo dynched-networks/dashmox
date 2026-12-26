@@ -327,7 +327,8 @@
     padding: 18px 16px;
     border-radius: 16px;
   }
-  .vm-panel {
+  .vm-panel,
+  .snapshot-panel {
     padding: 0;
   }
   .panel__head {
@@ -415,6 +416,35 @@
   }
   .selection-bar {
     margin: 0 16px 12px;
+  }
+  .snapshot-panel .vm-toolbar__controls {
+    flex-wrap: wrap;
+  }
+  .snapshot-panel .vm-toolbar__controls .search-box {
+    flex: 1 1 160px;
+    width: auto;
+  }
+  .snapshot-intro {
+    margin: -4px 16px 14px;
+  }
+  .snapshot-notice {
+    margin: 0 16px 12px;
+  }
+  .delete-list--snapshots li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+  .snapshot-panel .mini-empty {
+    margin: 0 16px 18px;
+  }
+  .snap-table th:first-child,
+  .snap-table td:first-child {
+    padding-left: 16px;
+  }
+  .snap-table th:last-child,
+  .snap-table td:last-child {
+    padding-right: 16px;
   }
   .table-hint {
     display: flex;

@@ -8,7 +8,7 @@ Dashmox is an initial proof of concept. It runs as a single Docker container and
 
 - **Cluster overview** — quorum, nodes and their Proxmox versions, CPU, memory, storage totals, workload shortcuts, recent moves, and calm states for planned offline nodes. In live mode Dashmox caches each node's version for up to 5 minutes; an offline node keeps its last known version, and a node without a reported version shows `PVE unknown`.
 - **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core". You can pick VMs by hand, or use filters such as "uses ceph-hdd" or "shared storage only" to narrow the list and tick the VMs to add. Select guests in the list to delete them and all their attached disks.
-- **Storage** — per-datastore capacity, usage, content types, formats, and node availability.
+- **Storage** — per-datastore capacity, usage, content types, formats, and node availability, plus a **Snapshots** area that lists every guest snapshot in the cluster and deletes selected snapshots in bulk.
 - **Storage moves** — a three-step wizard (Sources → Target → Review) that plans and runs all disk moves for a VM or group.
 - **Host migrations** — move several VMs to another node from the same wizard. Dashmox checks shared storage, node state, target storage access, and target memory before it allows a run.
 - **Web consoles** — open a terminal on an online host, a graphical noVNC screen for a running QEMU VM, or a terminal for a running LXC container, without opening Proxmox.
@@ -128,13 +128,14 @@ Set these environment variables in `.env`. For `docker run`, pass the container 
    - `VM.Config.Disk` — move VM disks
    - `VM.Migrate` — migrate VMs between cluster nodes
    - `VM.Allocate` — delete guests and their attached disks (optional; required for guest delete)
+   - `VM.Snapshot` — delete snapshots (optional; required for snapshot delete)
    - `Datastore.Audit` — read storage status
    - `Datastore.AllocateSpace` — write to the target storage
    - `Sys.Console` — open host terminals (optional; required for host consoles)
    - `VM.Console` — open VM and container consoles (optional; required for guest consoles)
 2. **Datacenter → Permissions → Users** and add a user, for example `dashmox@pve`, or use an existing account.
 3. **Datacenter → Permissions → API Tokens** and create a token for that user, for example `dashmox@pve!dashmox`. Save the secret; Proxmox shows it only once. Leave **Privilege Separation** unchecked so the token inherits the user's permissions, or grant the same role to the token path separately.
-4. **Datacenter → Permissions → Add → User Permission**: choose the user, path `/`, and the `Dashmox` role. If you prefer tighter scope, grant the audit privileges at `/`, `VM.Config.Disk`, `VM.Migrate`, and `VM.Allocate` on `/vms`, and `Datastore.AllocateSpace` on the target storage path.
+4. **Datacenter → Permissions → Add → User Permission**: choose the user, path `/`, and the `Dashmox` role. If you prefer tighter scope, grant the audit privileges at `/`, `VM.Config.Disk`, `VM.Migrate`, `VM.Allocate`, and `VM.Snapshot` on `/vms`, and `Datastore.AllocateSpace` on the target storage path.
 
 Set `PROXMOX_TOKEN_ID` to the full token ID (`user@realm!token-name`) and `PROXMOX_TOKEN_SECRET` to the secret.
 
@@ -194,12 +195,33 @@ What the delete does:
 - Bulk delete includes LXC containers and templates. Moves in the selection bar still support QEMU VMs only. The server reads fresh cluster facts before it starts. In demo mode, the demo cluster and storage usage change until the server restarts.
 - In live mode the Proxmox token or user needs `VM.Allocate` on `/vms/{vmid}`. Proxmox requires that privilege for delete requests, even when the guest is stopped. Dashmox waits up to 2 minutes for each Proxmox delete task.
 
+## Delete snapshots
+
+The **Storage** page has a **Snapshots** area. It lists every snapshot in the cluster, newest first, with the snapshot name, description, guest, node, date, and what it contains (RAM state or disk only).
+
+1. Tick the checkboxes for the snapshots to delete, or use the header checkbox to select all visible snapshots. The search box filters by snapshot name, description, guest, node, or ID.
+2. Choose **Delete** in the selection bar. A warning dialog lists each selected snapshot and states that a deleted snapshot cannot be restored or rolled back to.
+3. Choose **Delete** in the dialog to confirm. Dashmox deletes snapshots only after you confirm this warning.
+
+What the snapshot delete does:
+
+- Dashmox sends `DELETE /nodes/{node}/qemu|lxc/{vmid}/snapshot/{name}` to Proxmox, one snapshot at a time. Proxmox merges the snapshot disks and keeps the current state of the guest. A running or stopped guest can have snapshots deleted. Dashmox does not delete the guest or its disks.
+- Dashmox does not set `force`. If Proxmox cannot remove snapshot data from storage, the task fails and Dashmox reports the error for that snapshot.
+- Locked guests, guests on a node that is not online, guests in an active Dashmox migration, and snapshots that no longer exist block the whole request. Dashmox shows the reasons in the dialog or after a `409` response, and deletes nothing.
+- The list skips guests on offline nodes and guests whose snapshot list Proxmox cannot read. The Snapshots area shows a notice with those guests. Templates cannot have snapshots and are not listed.
+- `current` in the Proxmox snapshot list is the running state, not a snapshot. Dashmox does not list it and rejects it in delete requests.
+- Dashmox waits up to 15 minutes for each Proxmox snapshot delete task, because a snapshot merge can take a long time on large disks. If Proxmox finishes a delete with warnings, Dashmox reports the snapshot as deleted with a warning. If a delete task fails, the other snapshots are still deleted and the failed snapshots stay selected in the dialog.
+- A bulk delete runs in one request and deletes snapshots one at a time. It has no cancel button. If a snapshot is still deleting after 15 minutes, Dashmox reports the task as not finished; refresh the list to see if the snapshot is gone. If a reverse proxy closes the request early, refresh the list to see what was removed.
+- In live mode the Proxmox token or user needs `VM.Snapshot` on `/vms/{vmid}`. In demo mode, deletes change the demo cluster until the server restarts.
+- The snapshot list only includes guests that the Proxmox token can see. If the token lacks `VM.Audit` on some guests, those guests are not listed and do not appear in the skipped notice. Grant `VM.Audit` on `/vms` to list every guest.
+- A bulk delete request can remove up to 200 snapshots.
+
 ## Important limitations
 
 - **Storage moves stay on one node.** Proxmox's `move_disk` API moves a disk to a storage available on the VM's current node. To move a VM to another node, use a host migration.
 - **Guest deletes do not stop guests.** Dashmox deletes only stopped guests. It does not force-stop a running or paused guest, and it does not delete volumes that are not in the guest configuration.
 - **Host migrations need shared storage.** Dashmox blocks host migrations if a selected VM has a disk or attached volume (ISO, cloud-init) on node-local storage, uses a physical host device, is locked, if shared storage is unavailable or unhealthy on a source or target node, or if a source or target node is offline. Dashmox does not copy node-local disks. Use Proxmox directly if you need a migration with local disks.
-- **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state, open host and guest consoles, start storage moves or host migrations, and delete guests and their disks in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
+- **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state, open host and guest consoles, start storage moves or host migrations, and delete guests, their disks, and snapshots in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
 - **Demo resets.** Demo runs and node acknowledgements live in memory, and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever. Live node acknowledgements are saved to `DATA_DIR/settings.json` under the cluster name.
 - **Cluster scope uses the cluster name.** Node acknowledgements match the cluster name that Proxmox reports. Two different clusters with the same cluster name are not told apart. When Proxmox does not report a cluster name, Dashmox uses "Proxmox cluster" for all such connections.
 - **Browser-local appearance and groups.** Theme, accent color, density, scale, grid, and VM groups are stored in `localStorage` per browser and per mode. A group keeps the VM IDs you picked in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
@@ -220,6 +242,8 @@ All API routes except `GET /api/health`, `POST /api/auth/login`, and `POST /api/
 | `GET` | `/api/settings?cluster=Northstar` | Acknowledged offline nodes for one cluster, with its revision. |
 | `PUT` | `/api/settings` | Replace one cluster's list with `{ "cluster": "Northstar", "acknowledgedOfflineNodes": ["pve-03"] }`. |
 | `POST` | `/api/vms/delete` | Re-read fresh guest facts, then delete stopped guests and their attached disks with `{ "vmIds": [105, 111] }`. Returns `409` with `blockers` if any guest is blocked. |
+| `GET` | `/api/snapshots` | List every guest snapshot in the cluster, newest first. Includes `skipped` guests whose snapshot list Dashmox could not read. |
+| `POST` | `/api/snapshots/delete` | Re-read fresh snapshot facts, then delete snapshots with `{ "snapshots": [{ "vmid": 102, "name": "pre-upgrade" }] }`. Returns `409` with `blockers` if any snapshot is blocked. |
 | `POST` | `/api/console` | Create a short-lived console session for `{ "kind": "node", "node": "pve-01" }`, `{ "kind": "qemu", "node": "pve-01", "vmid": 101 }`, or `{ "kind": "lxc", "node": "pve-03", "vmid": 120 }`. |
 | `GET` (WebSocket) | `/api/console/ws?id=...` | Relay terminal or VNC data for a console session. Needs the session cookie and a same-site origin. |
 | `POST` | `/api/migrations/plan` | Build a side-effect-free storage move plan from fresh facts. |

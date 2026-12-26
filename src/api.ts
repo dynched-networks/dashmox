@@ -3,12 +3,15 @@ import type { ClusterNodeSettings, ClusterNodeSettingsRecord } from '../shared/s
 import type {
   ApiErrorBody,
   DeleteGuestsResponse,
+  DeleteSnapshotsResponse,
   HostMigrationPlan,
   HostMigrationRequest,
   MigrationPlan,
   MigrationRun,
   Overview,
   PlanRequest,
+  SnapshotDeleteTarget,
+  SnapshotListResult,
 } from '../shared/types';
 
 export class ApiRequestError extends Error {
@@ -84,6 +87,9 @@ export const api = {
     ),
   deleteGuests: (vmIds: number[]): Promise<DeleteGuestsResponse> =>
     request<DeleteGuestsResponse>('/api/vms/delete', jsonRequest('POST', { vmIds })),
+  getSnapshots: (): Promise<SnapshotListResult> => request<SnapshotListResult>('/api/snapshots'),
+  deleteSnapshots: (snapshots: SnapshotDeleteTarget[]): Promise<DeleteSnapshotsResponse> =>
+    request<DeleteSnapshotsResponse>('/api/snapshots/delete', jsonRequest('POST', { snapshots })),
   createConsole: (target: ConsoleTarget): Promise<ConsoleSession> =>
     request<ConsoleSession>('/api/console', jsonRequest('POST', target)),
   getRuns: (): Promise<MigrationRun[]> => request<MigrationRun[]>('/api/migrations'),

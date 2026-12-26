@@ -2,13 +2,17 @@ import { ArrowLeftRight, ArrowRight, HardDrive, Info } from 'lucide-react';
 import type { Overview } from '../../shared/types';
 import { formatBytes, formatPercent, storageTypeLabel } from '../lib/format';
 import { Meter, usageTone } from '../components/Meter';
+import { SnapshotsPanel } from '../components/SnapshotsPanel';
+import type { ToastKind } from '../components/Toasts';
 
 interface StoragePageProps {
   overview: Overview;
   onOpenWizard: () => void;
+  onSnapshotsDeleted: () => void;
+  notify: (kind: ToastKind, title: string, message?: string) => void;
 }
 
-export function StoragePage({ overview, onOpenWizard }: StoragePageProps) {
+export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify }: StoragePageProps) {
   const storages = [...overview.storages].sort((a, b) => b.total - a.total);
   const total = storages.reduce((sum, storage) => sum + storage.total, 0);
   const used = storages.reduce((sum, storage) => sum + storage.used, 0);
@@ -147,6 +151,8 @@ export function StoragePage({ overview, onOpenWizard }: StoragePageProps) {
           })}
         </div>
       )}
+
+      <SnapshotsPanel nodes={overview.nodes} onSnapshotsDeleted={onSnapshotsDeleted} notify={notify} />
 
       <section className="move-callout">
         <div className="move-callout__copy">

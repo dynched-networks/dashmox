@@ -20,15 +20,16 @@
   <rect x=".5" y=".5" width="63" height="63" rx="16" fill="url(#tile)"/>
   <rect x=".5" y=".5" width="63" height="63" rx="16" fill="url(#glow)"/>
   <rect x=".5" y=".5" width="63" height="63" rx="16" stroke="url(#edge)"/>
-  <g stroke-width="3.7" stroke-linecap="round">
-    <path d="M32 32 17.8 17.8" stroke="#f4f1ea"/>
-    <path d="M32 32 46.2 17.8" stroke="#e57000"/>
-    <path d="M32 32 17.8 46.2" stroke="#e57000"/>
-    <path d="M32 32 46.2 46.2" stroke="#f4f1ea"/>
+  <g transform="translate(18.256 7.412) scale(0.16813)">
+    <g fill="none" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M139.5 28 24 140" stroke="#e57000"/>
+      <path d="M24 140 78 195.7" stroke="#e57000"/>
+      <path d="M148 125.5V220l-48 45" stroke="#f4f1ea"/>
+    </g>
+    <circle cx="139.5" cy="28" r="24.5" fill="#e57000"/>
+    <circle cx="24" cy="140" r="24.5" fill="#e57000"/>
+    <circle cx="100" cy="265" r="24" fill="#f4f1ea"/>
+    <circle cx="148" cy="114" r="11.5" fill="#12151b" stroke="#f4f1ea" stroke-width="9"/>
+    <circle cx="86" cy="204" r="11.5" fill="#12151b" stroke="#e57000" stroke-width="9"/>
   </g>
-  <circle cx="32" cy="32" r="5.1" fill="#12151b" stroke="#e57000" stroke-width="3"/>
-  <circle cx="17.8" cy="17.8" r="4.5" fill="#f4f1ea"/>
-  <circle cx="46.2" cy="17.8" r="4.5" fill="#e57000"/>
-  <circle cx="17.8" cy="46.2" r="4.5" fill="#e57000"/>
-  <circle cx="46.2" cy="46.2" r="4.5" fill="#f4f1ea"/>
 </svg>

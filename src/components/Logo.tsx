@@ -1,17 +1,14 @@
 import { useId } from 'react';
 
-// Site mark: a single X that fuses the Dynched Networks node graph with the Proxmox X.
-// Four links meet at an orange relay ring in the middle. The solid corner nodes and the
-// hollow relay ring follow the traced Dynched Networks glyph
-// (https://www.dynched.net/img/dynched_networks.png); the X silhouette and the light and
-// orange pairing follow the official Proxmox mark. Keep geometry and colors in sync with
-// public/favicon.svg.
-const CORNERS = [
-  { x: 17.8, y: 17.8, fill: '#f4f1ea' },
-  { x: 46.2, y: 17.8, fill: '#e57000' },
-  { x: 17.8, y: 46.2, fill: '#e57000' },
-  { x: 46.2, y: 46.2, fill: '#f4f1ea' },
-];
+// Site mark: the traced Dynched Networks node glyph in the Proxmox palette.
+// Glyph geometry is traced from https://www.dynched.net/img/dynched_networks.png.
+// The top and left route (two solid nodes and the small relay ring) is Proxmox orange;
+// the right and bottom route (relay ring and bottom node) is Proxmox light.
+// The glyph is centred in the square tile at 48 of 64 units high.
+// Keep geometry and colors in sync with public/favicon.svg.
+const GLYPH_TRANSFORM = 'translate(18.256 7.412) scale(0.16813)';
+const ORANGE = '#e57000';
+const LIGHT = '#f4f1ea';
 
 export function LogoMark({ size = 42 }: { size?: number }) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
@@ -49,15 +46,18 @@ export function LogoMark({ size = 42 }: { size?: number }) {
       <rect x=".5" y=".5" width="63" height="63" rx="16" fill={`url(#${tileGrad})`} />
       <rect x=".5" y=".5" width="63" height="63" rx="16" fill={`url(#${tileGlow})`} />
       <rect x=".5" y=".5" width="63" height="63" rx="16" stroke={`url(#${tileEdge})`} />
-      <g strokeWidth="3.7" strokeLinecap="round">
-        {CORNERS.map((corner) => (
-          <path key={`${corner.x}:${corner.y}`} d={`M32 32 ${corner.x} ${corner.y}`} stroke={corner.fill} />
-        ))}
+      <g transform={GLYPH_TRANSFORM}>
+        <g fill="none" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M139.5 28 24 140" stroke={ORANGE} />
+          <path d="M24 140 78 195.7" stroke={ORANGE} />
+          <path d="M148 125.5V220l-48 45" stroke={LIGHT} />
+        </g>
+        <circle cx="139.5" cy="28" r="24.5" fill={ORANGE} />
+        <circle cx="24" cy="140" r="24.5" fill={ORANGE} />
+        <circle cx="100" cy="265" r="24" fill={LIGHT} />
+        <circle cx="148" cy="114" r="11.5" fill="#12151b" stroke={LIGHT} strokeWidth="9" />
+        <circle cx="86" cy="204" r="11.5" fill="#12151b" stroke={ORANGE} strokeWidth="9" />
       </g>
-      <circle cx="32" cy="32" r="5.1" fill="#12151b" stroke="#e57000" strokeWidth="3" />
-      {CORNERS.map((corner) => (
-        <circle key={`${corner.x}:${corner.y}`} cx={corner.x} cy={corner.y} r="4.5" fill={corner.fill} />
-      ))}
     </svg>
   );
 }

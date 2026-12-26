@@ -248,8 +248,7 @@ export function SnapshotsPanel({ nodes, onSnapshotsDeleted, notify }: SnapshotsP
         </div>
       </header>
       <p className="snapshot-intro">
-        Every snapshot in the cluster, newest first. Select snapshots to delete them together. You cannot restore a
-        deleted snapshot.
+        Select snapshots to delete them together. You cannot restore a deleted snapshot.
       </p>
 
       {selected.size > 0 && (

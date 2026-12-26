@@ -110,8 +110,8 @@ export function OverviewPage({
     headline = 'Quorum is holding.';
     subline =
       ackedOfflineCount > 0
-        ? `${overview.onlineNodes} of ${overview.nodeCount} nodes ${onlineAre} online. ${pluralize(ackedOfflineCount, 'node')} offline as planned. The cluster is ready for work.`
-        : `All ${overview.nodeCount} nodes are online and the cluster is ready for work.`;
+        ? `${overview.onlineNodes} of ${overview.nodeCount} nodes ${onlineAre} online. ${pluralize(ackedOfflineCount, 'node')} offline as planned.`
+        : `All ${overview.nodeCount} nodes are online.`;
   }
   const nodeFoot = allOnline
     ? 'Every node is reporting.'
@@ -158,7 +158,7 @@ export function OverviewPage({
         <div className="hero__copy">
           <span className="eyebrow">
             <span className="hero__eyebrow-dot" />
-            Cluster pulse{overview.mode === 'demo' ? ' · demo cluster' : ''}
+            Cluster status{overview.mode === 'demo' ? ' · demo cluster' : ''}
           </span>
           <h2>{headline}</h2>
           <p>{subline}</p>
@@ -439,7 +439,7 @@ export function OverviewPage({
             <div className="mini-empty mini-empty--panel">
               <Layers size={22} />
               <strong>No workload groups yet.</strong>
-              <span>Group VMs the way you run them, then move their storage in one go.</span>
+              <span>Save a group of VMs to move them together.</span>
               <button type="button" className="btn btn--small btn--soft" onClick={() => onNavigate('vms')}>
                 <Plus size={14} />
                 Create a group
@@ -552,10 +552,10 @@ export function OverviewPage({
             <div className="mini-empty mini-empty--panel">
               <ArrowLeftRight size={22} />
               <strong>No migrations yet.</strong>
-              <span>Move disks to new storage or VMs to another host. Plan one VM or a whole group, review it, then follow it here.</span>
+              <span>Move disks to another storage or migrate VMs to another host.</span>
               <button type="button" className="btn btn--small btn--soft" onClick={onOpenWizard}>
                 <Plus size={14} />
-                Plan a migration
+                New migration
               </button>
             </div>
           ) : (

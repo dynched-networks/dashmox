@@ -10,9 +10,9 @@ interface CustomizePanelProps {
   onClose: () => void;
 }
 
-const THEMES: Array<{ id: ThemeName; name: string; note: string }> = [
-  { id: 'dark', name: 'Night ops', note: 'Low-glare graphite' },
-  { id: 'light', name: 'Daylight', note: 'Warm paper & ink' },
+const THEMES: Array<{ id: ThemeName; name: string }> = [
+  { id: 'dark', name: 'Dark' },
+  { id: 'light', name: 'Light' },
 ];
 
 export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: CustomizePanelProps) {
@@ -23,7 +23,7 @@ export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: Cust
       <header className="panel-head">
         <div>
           <span className="eyebrow">Appearance</span>
-          <h2>Make it yours</h2>
+          <h2>Customize</h2>
           <p>Saved in this browser, applied right away.</p>
         </div>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close customization">
@@ -34,7 +34,7 @@ export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: Cust
       <div className="customize__body">
         <section className="customize__section">
           <div className="customize__heading">
-            <h3>Canvas</h3>
+            <h3>Theme</h3>
             <span>Background and surface contrast</span>
           </div>
           <div className="theme-options">
@@ -56,7 +56,6 @@ export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: Cust
                   </span>
                   <span className="theme-option__copy">
                     <strong>{theme.name}</strong>
-                    <small>{theme.note}</small>
                   </span>
                   {active && (
                     <span className="theme-option__check">
@@ -71,7 +70,7 @@ export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: Cust
 
         <section className="customize__section">
           <div className="customize__heading">
-            <h3>Signal color</h3>
+            <h3>Accent color</h3>
             <span>Used for actions, charts, and highlights</span>
           </div>
           <div className="accent-grid">
@@ -107,7 +106,7 @@ export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: Cust
             </label>
           </div>
           <p className="customize__hint">
-            Current signal <code>{prefs.accent}</code>
+            Current accent <code>{prefs.accent}</code>
             {!isPreset ? ' · custom' : ''}
           </p>
         </section>
@@ -156,14 +155,14 @@ export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: Cust
 
         <section className="customize__section customize__switch-row">
           <div className="customize__heading">
-            <h3>Blueprint grid</h3>
-            <span>Faint plotting grid behind the panels</span>
+            <h3>Grid</h3>
+            <span>Show a faint grid behind the panels</span>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={prefs.grid}
-            aria-label="Toggle blueprint grid"
+            aria-label="Toggle grid"
             className={`switch ${prefs.grid ? 'is-on' : ''}`}
             onClick={() => onChange({ ...prefs, grid: !prefs.grid })}
           >
@@ -177,7 +176,7 @@ export function CustomizePanel({ open, prefs, onChange, onReset, onClose }: Cust
           <RotateCcw size={14} />
           Reset defaults
         </button>
-        <span className="panel-foot__note">Default signal is {DEFAULT_PREFS.accent}</span>
+        <span className="panel-foot__note">Default accent is {DEFAULT_PREFS.accent}</span>
       </footer>
     </Modal>
   );

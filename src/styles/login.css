@@ -61,9 +61,6 @@
   flex-direction: column;
   gap: 7px;
 }
-.login-card__intro .eyebrow svg {
-  color: var(--accent-text);
-}
 .login-card__intro h1 {
   margin: 0;
   font-size: 32px;

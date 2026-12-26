@@ -261,11 +261,6 @@ export function VmsPage({
   return (
     <div className="page-stack">
       <section className="page-lead">
-        <div>
-          <span className="eyebrow">Fleet</span>
-          <h2>Every guest, one screen.</h2>
-          <p>Browse cluster guests, shape workload groups, and move disks or whole VMs between hosts without opening Proxmox.</p>
-        </div>
         <div className="lead-stats">
           <div>
             <strong>{running}</strong>
@@ -290,11 +285,7 @@ export function VmsPage({
 
       <section className="groups-section">
         <div className="section-head">
-          <div>
-            <span className="eyebrow">Workload groups</span>
-            <h2>Move VMs the way you run them.</h2>
-            <p>Save a set of VMs, then plan a storage move or host migration for the whole group at once.</p>
-          </div>
+          <h2>Workload groups</h2>
           <button type="button" className="btn btn--secondary" onClick={openNewGroup}>
             <Plus size={16} />
             New group
@@ -308,7 +299,7 @@ export function VmsPage({
             </span>
             <div>
               <strong>No workload groups yet.</strong>
-              <p>Create a group like “Production core” to move all its disks in one plan.</p>
+              <p>Save a group of VMs to move them together.</p>
             </div>
             <button type="button" className="btn btn--soft" onClick={openNewGroup}>
               <Plus size={15} />
@@ -398,7 +389,7 @@ export function VmsPage({
                 <Plus size={18} />
               </span>
               <strong>New group</strong>
-              <small>Group another workload</small>
+              <small>Create a group</small>
             </button>
           </div>
         )}

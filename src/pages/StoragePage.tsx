@@ -1,4 +1,4 @@
-import { ArrowLeftRight, ArrowRight, HardDrive, Info } from 'lucide-react';
+import { ArrowLeftRight, HardDrive, Info } from 'lucide-react';
 import type { Overview } from '../../shared/types';
 import { formatBytes, formatPercent, storageTypeLabel } from '../lib/format';
 import { Meter, usageTone } from '../components/Meter';
@@ -21,11 +21,6 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
   return (
     <div className="page-stack">
       <section className="page-lead">
-        <div>
-          <span className="eyebrow">Capacity map</span>
-          <h2>Know where every byte lives.</h2>
-          <p>Shared pools are counted once. Node-local pools are summed across the nodes that provide them.</p>
-        </div>
         <div className="lead-stats">
           <div>
             <strong>{formatBytes(total)}</strong>
@@ -156,62 +151,13 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
 
       <section className="move-callout">
         <div className="move-callout__copy">
-          <span className="eyebrow">Group moves</span>
-          <h2>Move every disk for a workload in one operation.</h2>
-          <p>
-            Pick a VM or a saved group, choose the target, set how many VMs to move at once, review the plan, and let
-            Dashmox run the disk moves.
-          </p>
-          <div className="move-callout__steps">
-            <div>
-              <span>1</span>
-              <div>
-                <strong>Select</strong>
-                <small>One VM or a group</small>
-              </div>
-            </div>
-            <div>
-              <span>2</span>
-              <div>
-                <strong>Plan</strong>
-                <small>Capacity, snapshots, format checks</small>
-              </div>
-            </div>
-            <div>
-              <span>3</span>
-              <div>
-                <strong>Move</strong>
-                <small>Live status for every disk</small>
-              </div>
-            </div>
-          </div>
-          <button type="button" className="btn btn--primary" onClick={onOpenWizard}>
-            <ArrowLeftRight size={16} />
-            Plan a storage move
-          </button>
+          <h2>Move disks</h2>
+          <p>Move the disks of one VM or a saved group to another storage.</p>
         </div>
-        <div className="move-callout__visual" aria-hidden="true">
-          <div className="visual-stack">
-            <span className="visual-vm">
-              <i>VM</i>103 payments-db
-            </span>
-            <span className="visual-vm">
-              <i>VM</i>102 orders-api
-            </span>
-            <span className="visual-vm">
-              <i>VM</i>104 redis-cache
-            </span>
-          </div>
-          <div className="visual-flow">
-            <span />
-            <ArrowRight size={18} />
-          </div>
-          <div className="visual-target">
-            <HardDrive size={22} />
-            <strong>target storage</strong>
-            <span>all disks · one run</span>
-          </div>
-        </div>
+        <button type="button" className="btn btn--primary" onClick={onOpenWizard}>
+          <ArrowLeftRight size={16} />
+          New storage move
+        </button>
       </section>
 
       <div className="scope-note">

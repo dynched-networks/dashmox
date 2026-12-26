@@ -84,12 +84,10 @@ export function Sidebar({
         <button type="button" className="sidebar__customize sidebar__settings" onClick={onOpenSettings}>
           <Settings size={16} />
           <span>Node settings</span>
-          <span className="sidebar__customize-hint">Acks</span>
         </button>
         <button type="button" className="sidebar__customize" onClick={onOpenCustomize}>
           <SlidersHorizontal size={16} />
           <span>Customize</span>
-          <span className="sidebar__customize-hint">Look &amp; feel</span>
         </button>
       </div>
     </aside>

@@ -262,8 +262,8 @@ export function GroupEditor({
       <header className="panel-head">
         <div>
           <span className="eyebrow">Workload group</span>
-          <h2>{group ? 'Edit group' : 'Group VMs by workload'}</h2>
-          <p>Groups keep the VMs you pick. Pick VMs, or use filters to narrow the list and tick the VMs to add. They do not change anything in Proxmox.</p>
+          <h2>{group ? 'Edit group' : 'New group'}</h2>
+          <p>Pick VMs to keep in this group. Groups are saved in this browser and do not change Proxmox.</p>
         </div>
         <button type="button" className="icon-btn" onClick={onClose} aria-label="Close group editor">
           <X size={18} />

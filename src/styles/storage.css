@@ -146,165 +146,36 @@
   line-height: 1.5;
 }
 
-/* ---------- Group move callout ---------- */
+/* ---------- Move disks callout ---------- */
 .move-callout {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.9fr);
+  display: flex;
   align-items: center;
-  gap: 28px;
-  padding: 30px 34px;
-  border-radius: 24px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  padding: 22px 28px;
+  border-radius: 20px;
   border: 1px solid var(--border);
-  background: linear-gradient(115deg, var(--surface) 0%, color-mix(in srgb, var(--surface) 78%, var(--accent) 22%) 100%);
+  background: var(--surface);
   box-shadow: var(--shadow-card);
-  overflow: hidden;
-}
-.move-callout::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(420px 220px at 100% 50%, rgba(var(--accent-rgb), 0.16), transparent 70%);
-  pointer-events: none;
 }
 .move-callout__copy {
-  position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 11px;
+  gap: 4px;
+  min-width: 0;
 }
 .move-callout h2 {
-  max-width: 560px;
   margin: 0;
-  font-size: clamp(24px, calc(var(--ui-screen-w) * 0.025), 34px);
+  font-size: 19px;
   font-weight: 600;
-  line-height: 1.05;
-  letter-spacing: -0.045em;
+  letter-spacing: -0.02em;
 }
 .move-callout p {
-  max-width: 590px;
   margin: 0;
   color: var(--text-2);
   font-size: 13px;
-  line-height: 1.55;
-}
-.move-callout__steps {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px 20px;
-  margin: 5px 0 9px;
-}
-.move-callout__steps > div {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-}
-.move-callout__steps > div > span {
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  flex: none;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  color: var(--accent-text);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 500;
-}
-.move-callout__steps div div {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.move-callout__steps strong {
-  font-size: 12px;
-  font-weight: 600;
-}
-.move-callout__steps small {
-  color: var(--muted);
-  font-size: 10px;
-  line-height: 1.35;
-}
-
-.move-callout__visual {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  min-width: 0;
-  padding: 10px 4px;
-}
-.visual-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.visual-vm {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 11px;
-  border-radius: 11px;
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 90%, transparent);
-  color: var(--text-2);
-  font-family: var(--font-mono);
-  font-size: 9px;
-  white-space: nowrap;
-  box-shadow: 0 10px 24px -20px #000;
-}
-.visual-vm i {
-  padding: 2px 4px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-size: 7.5px;
-  font-style: normal;
-  font-weight: 500;
-}
-.visual-flow {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  color: var(--accent-text);
-}
-.visual-flow span {
-  width: 34px;
-  height: 1px;
-  background: repeating-linear-gradient(90deg, var(--accent-line) 0 4px, transparent 4px 8px);
-}
-.visual-target {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-  min-width: 132px;
-  padding: 19px 16px;
-  border-radius: 18px;
-  background: var(--accent);
-  color: var(--accent-ink);
-  box-shadow: 0 22px 46px -24px rgba(var(--accent-rgb), 0.85);
-  transform: rotate(2deg);
-}
-.visual-target strong {
-  font-size: 12.5px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  white-space: nowrap;
-}
-.visual-target span {
-  font-family: var(--font-mono);
-  font-size: 8px;
-  white-space: nowrap;
-  opacity: 0.82;
+  line-height: 1.5;
 }
 
 .scope-note {
@@ -472,5 +343,5 @@ html[data-density='compact'] .snapshot-panel .vm-toolbar {
 }
 
 html[data-density='compact'] .move-callout {
-  padding: 24px 28px;
+  padding: 18px 22px;
 }

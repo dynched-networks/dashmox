@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, Eye, EyeOff, Info, LoaderCircle, Lock, LogIn, ShieldCheck } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Info, LoaderCircle, LogIn, ShieldCheck } from 'lucide-react';
 import { api } from '../api';
 import { LogoMark } from '../components/Logo';
 
@@ -61,12 +61,8 @@ export function LoginPage({ notice, onSignedIn }: LoginPageProps) {
 
         <div className="login-card__body">
           <div className="login-card__intro">
-            <span className="eyebrow">
-              <Lock size={13} />
-              Admin access
-            </span>
             <h1>Sign in</h1>
-            <p>Enter the admin password to open the cockpit and manage storage moves and VM migrations.</p>
+            <p>Enter the admin password.</p>
           </div>
 
           {notice && (
@@ -133,8 +129,8 @@ export function LoginPage({ notice, onSignedIn }: LoginPageProps) {
           <p className="login-card__foot">
             <ShieldCheck size={14} />
             <span>
-              One admin password protects this cockpit. Use HTTPS when Dashmox is not on a trusted network. Set or change
-              it with <code>DASHMOX_ADMIN_PASSWORD</code>.
+              Use HTTPS when Dashmox is not on a trusted network. Set or change the password with{' '}
+              <code>DASHMOX_ADMIN_PASSWORD</code>.
             </span>
           </p>
         </div>

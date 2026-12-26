@@ -553,7 +553,7 @@ export function MigrationWizard({
         <aside className="wizard__rail">
           <div className="wizard__rail-head">
             <span className="eyebrow">Migration</span>
-            <h2>{kind === 'host' ? 'Move VMs between hosts' : 'Move disks by workload'}</h2>
+            <h2>{kind === 'host' ? 'Host migration' : 'Storage move'}</h2>
           </div>
 
           <div className="wizard-kind" role="group" aria-label="Migration type">
@@ -679,11 +679,8 @@ export function MigrationWizard({
               <>
                 <header className="step-head">
                   <span className="eyebrow">Step 1 · Sources</span>
-                  <h2>What should move?</h2>
-                  <p>
-                    Pick individual VMs, or start from a saved workload group. Anything already on the target is skipped
-                    automatically.
-                  </p>
+                  <h2>Select VMs</h2>
+                  <p>Pick VMs or a saved group. VMs already on the target are skipped.</p>
                 </header>
 
                 {groupOptions.length > 0 && (
@@ -776,8 +773,8 @@ export function MigrationWizard({
               <>
                 <header className="step-head">
                   <span className="eyebrow">Step 2 · Target</span>
-                  <h2>Where should it land?</h2>
-                  <p>Choose a storage that accepts VM disks on every node in your selection.</p>
+                  <h2>Choose target storage</h2>
+                  <p>Pick a storage that accepts VM disks on every selected node.</p>
                 </header>
 
                 <div className="wizard-block">
@@ -950,7 +947,7 @@ export function MigrationWizard({
               <>
                 <header className="step-head">
                   <span className="eyebrow">Step 2 · Target host</span>
-                  <h2>Which node should host them?</h2>
+                  <h2>Choose target node</h2>
                   <p>Choose an online node. VMs already on that node are skipped, and every disk must use shared storage.</p>
                 </header>
 
@@ -1120,8 +1117,8 @@ export function MigrationWizard({
               <>
                 <header className="step-head">
                   <span className="eyebrow">Step 3 · Review</span>
-                  <h2>Check the plan before it runs.</h2>
-                  <p>Dashmox re-reads the cluster when you open this step and again when you press start.</p>
+                  <h2>Review plan</h2>
+                  <p>Dashmox checks the cluster again when you press start.</p>
                 </header>
 
                 {planLoading && !plan && !hostPlan && (
@@ -1341,7 +1338,6 @@ export function MigrationWizard({
 
           <footer className="wizard__foot">
             <div className="wizard__foot-left">
-              {step === 1 && <span className="foot-note">Nothing changes until you press start.</span>}
               {step === 2 && (
                 <button type="button" className="btn btn--ghost" onClick={() => setStep(1)}>
                   <ArrowLeft size={15} />

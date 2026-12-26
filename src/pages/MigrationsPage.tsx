@@ -5,7 +5,6 @@ import {
   ArrowLeftRight,
   ArrowRight,
   CheckCircle2,
-  HardDrive,
   Info,
   LoaderCircle,
   RotateCcw,
@@ -197,16 +196,7 @@ export function MigrationsPage({
 
   return (
     <div className="page-stack">
-      <section className="page-lead page-lead--compact">
-        <div>
-          <span className="eyebrow">Migration history</span>
-          <h2>Every move, one clear plan.</h2>
-          <p>
-            {overview.mode === 'demo'
-              ? 'Demo runs are simulated and kept in memory until the server restarts.'
-              : 'Run history is saved on the Dashmox server. Active runs keep going when you close this page.'}
-          </p>
-        </div>
+      <section className="page-lead">
         <div className="lead-stats">
           <div>
             <strong>{activeCount}</strong>
@@ -231,30 +221,11 @@ export function MigrationsPage({
 
       {runs.length === 0 ? (
         <div className="panel runs-empty">
-          <div className="runs-empty__art" aria-hidden="true">
-            <div className="empty-vms">
-              <span>VM 103</span>
-              <span>VM 102</span>
-              <span>VM 104</span>
-            </div>
-            <div className="empty-flow">
-              <span />
-              <ArrowRight size={18} />
-            </div>
-            <div className="empty-target">
-              <HardDrive size={24} />
-              <strong>new target</strong>
-              <small>storage or host · one run</small>
-            </div>
-          </div>
           <h2>No migrations yet.</h2>
-          <p>
-            Choose VMs or a workload group, then move their disks to new storage or migrate them to another host.
-            Dashmox checks everything first, then runs the plan at the pace you choose with live status.
-          </p>
+          <p>Choose VMs, then move their disks to another storage or migrate them to another host.</p>
           <button type="button" className="btn btn--primary" onClick={onOpenWizard}>
             <ArrowLeftRight size={16} />
-            Plan your first migration
+            New migration
           </button>
         </div>
       ) : (
@@ -447,15 +418,15 @@ export function MigrationsPage({
                     <div>
                       {selected.kind === 'host' ? (
                         <>
-                          <strong>All VMs arrived on {selected.targetNode}.</strong> VM configurations and live memory
-                          moved; shared disks stayed on shared storage.
+                          <strong>Migration complete.</strong> VM configurations and live memory moved to{' '}
+                          {selected.targetNode}. Shared disks stayed on shared storage.
                           {selected.skippedVms > 0
                             ? ` ${pluralize(selected.skippedVms, 'VM')} ${selected.skippedVms === 1 ? 'was' : 'were'} already on the target node.`
                             : ''}
                         </>
                       ) : (
                         <>
-                          <strong>All disks arrived safely.</strong>{' '}
+                          <strong>Storage move complete.</strong>{' '}
                           {selected.request.deleteSource
                             ? 'Source volumes were deleted after each verified copy.'
                             : 'Source volumes were kept on their old storage as unused disks.'}

@@ -894,10 +894,6 @@ html[data-theme='dark'] .wizard-kind button.is-active {
   flex-wrap: wrap;
   gap: 8px;
 }
-.foot-note {
-  color: var(--muted);
-  font-size: 11px;
-}
 .btn--start {
   min-width: 190px;
 }

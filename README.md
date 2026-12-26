@@ -20,7 +20,7 @@ Every screenshot comes from the built-in demo cluster, Northstar, at the default
 
 | Storage move in progress | Storage move finished |
 | --- | --- |
-| ![A demo storage move running on the Migrations page, 4 of 10 disks complete](docs/screenshots/migration-running.png) | ![A finished demo storage move on the Migrations page, 10 of 10 disks complete](docs/screenshots/migration-complete.png) |
+| ![A demo storage move running on the Migrations page, partway through 10 disks](docs/screenshots/migration-running.png) | ![A finished demo storage move on the Migrations page, 10 of 10 disks complete](docs/screenshots/migration-complete.png) |
 
 | Customize | Light theme |
 | --- | --- |
@@ -29,6 +29,8 @@ Every screenshot comes from the built-in demo cluster, Northstar, at the default
 | Phone: overview | Phone: storage | Phone: migrations |
 | --- | --- | --- |
 | ![Cluster overview on a 390 px wide phone screen](docs/screenshots/mobile-overview.png) | ![Storage devices on a 390 px wide phone screen](docs/screenshots/mobile-storage.png) | ![A finished storage move on a 390 px wide phone screen](docs/screenshots/mobile-migrations.png) |
+
+The gallery lives in [docs/screenshots](docs/screenshots/README.md), with the steps to refresh it.
 
 ## What it does
 
@@ -317,7 +319,7 @@ server/           Express API, Proxmox client, planner, runner, demo engine
 shared/           Types and shared rules used by the API and UI
 src/              React UI, pages, components, browser-local state
 src/styles/       Hand-written CSS (themes, layout, responsive rules)
-docs/screenshots/ README screenshots taken from the demo cluster
+docs/screenshots/ README screenshots, notes, and the capture script
 Dockerfile        Multi-stage build for the single container
 docker-compose.yml
 ```

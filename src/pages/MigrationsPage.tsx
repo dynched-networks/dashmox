@@ -677,7 +677,7 @@ export function MigrationsPage({
                   <span>
                     {overview.mode === 'demo'
                       ? 'This was a simulated demo run. Restarting the Dashmox server resets the demo cluster.'
-                      : 'Run events are stored on the Dashmox server. During a storage move, Dashmox reads the Proxmox task log to show disk progress. The last task log lines are saved for failures and warnings.'}
+                      : 'Run events are stored on the Dashmox server. During a storage move or live VM migration, Dashmox reads the Proxmox task log to show disk or memory progress. The last task log lines are saved for failures and warnings.'}
                   </span>
                 </div>
               </>

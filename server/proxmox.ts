@@ -28,7 +28,13 @@ import { MoveError, cancelledError, errorMessage, isCancelledError } from './err
 import { parseQemuDisks, parseQemuMedia, storagesForVm } from './planner.js';
 import type { ProxmoxClient } from './proxmox-client.js';
 import { aggregateStorages, parseStorageEntry, toNodeStatus, type RawStorageEntry } from './storage.js';
-import { latestDiskMoveProgress } from './task-progress.js';
+import {
+  diskMoveProgressStep,
+  hasVmMigrationCompletion,
+  latestDiskMoveProgress,
+  latestVmMigrationProgress,
+  vmMigrationProgressStep,
+} from './task-progress.js';
 import { asBool, asNumber, enc, sleep } from './util.js';
 
 type RawObj = Record<string, unknown>;
@@ -936,13 +942,11 @@ export class ProxmoxEngine implements StorageEngine {
     let lastPercent = -1;
     const onProgressLines = (lines: string[]): void => {
       const move = latestDiskMoveProgress(lines);
-      if (!move || move.percent < lastPercent) return;
-      lastPercent = move.percent;
-      const percentText = Number(move.percent.toFixed(2));
-      hooks.onProgress(
-        move.percent,
-        `Copying disk: ${move.transferredText} of ${move.totalText} (${percentText}%)`,
-      );
+      if (!move) return;
+      const step = diskMoveProgressStep(move);
+      if (step.percent < lastPercent) return;
+      lastPercent = step.percent;
+      hooks.onProgress(step.percent, step.message);
     };
 
     const sourceNote = (): string =>
@@ -993,7 +997,33 @@ export class ProxmoxEngine implements StorageEngine {
     hooks.onUpid(upid);
     hooks.onProgress(null, live ? `Live-migrating VM to ${job.targetNode}…` : `Moving VM configuration to ${job.targetNode}…`);
 
-    const outcome = await this.waitForTask(job.sourceNode, upid, signal);
+    // Proxmox prints VM memory copy progress in the task log during live
+    // migrations. Use the newest line to set the job progress and copied size.
+    // Offline migrations copy no memory, so they keep the indeterminate bar.
+    let lastPercent = -1;
+    let finishing = false;
+    const onProgressLines = live
+      ? (lines: string[]): void => {
+          const memory = latestVmMigrationProgress(lines);
+          if (memory) {
+            const step = vmMigrationProgressStep(memory);
+            if (step.percent >= lastPercent) {
+              lastPercent = step.percent;
+              hooks.onProgress(step.percent, step.message);
+            }
+          }
+          // After the memory copy, Proxmox stops the VM and switches it to the target node.
+          if (!finishing && hasVmMigrationCompletion(lines)) {
+            finishing = true;
+            hooks.onProgress(
+              lastPercent >= 0 ? lastPercent : null,
+              `Finishing live migration on ${job.targetNode}…`,
+            );
+          }
+        }
+      : undefined;
+
+    const outcome = await this.waitForTask(job.sourceNode, upid, signal, onProgressLines);
     return this.settleTask(job.sourceNode, upid, outcome, {
       ok: (lateFinish) =>
         `${live ? 'Live migration' : 'VM migration'} finished${lateFinish ? ' before the stop request took effect' : ''}. VM ${job.vmid} (${job.vmName}) is now on ${job.targetNode}.`,

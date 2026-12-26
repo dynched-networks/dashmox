@@ -1,18 +1,13 @@
-import type { RefObject } from 'react';
-import { AlertTriangle, ArrowLeftRight, HardDrive, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, HardDrive } from 'lucide-react';
 import type { StorageInfo, VmInfo, VmStorageAttachment } from '../../shared/types';
-import { formatBytes, pluralize, storageTypeLabel } from '../lib/format';
+import { formatBytes, pluralize } from '../lib/format';
 import { Meter, usageTone } from './Meter';
 import { StatusPill } from './Status';
 
-interface StorageVmsPanelProps {
+interface StorageGuestsProps {
   storage: StorageInfo;
-  nodeCount: number;
   guests: VmInfo[];
   unreadGuests: VmInfo[];
-  panelRef: RefObject<HTMLElement | null>;
-  titleRef: RefObject<HTMLHeadingElement | null>;
-  onClose: () => void;
 }
 
 function attachmentLabel(attachment: VmStorageAttachment): string {
@@ -26,16 +21,7 @@ function guestPrefix(vm: VmInfo): string {
   return vm.type === 'lxc' ? 'CT' : 'VM';
 }
 
-export function StorageVmsPanel({
-  storage,
-  nodeCount,
-  guests,
-  unreadGuests,
-  panelRef,
-  titleRef,
-  onClose,
-}: StorageVmsPanelProps) {
-  const activeNodes = storage.nodes.filter((node) => node.active && node.enabled).length;
+export function StorageGuests({ storage, guests, unreadGuests }: StorageGuestsProps) {
   let diskCount = 0;
   let diskBytes = 0;
   for (const vm of guests) {
@@ -45,41 +31,23 @@ export function StorageVmsPanel({
       diskBytes += item.sizeBytes;
     }
   }
-  const metaParts = [
-    `${storage.shared ? 'Shared' : 'Node-local'} ${storageTypeLabel(storage.type)}`,
-    `${activeNodes}/${nodeCount} nodes active`,
-  ];
+  const metaParts = [pluralize(guests.length, 'guest')];
   if (diskCount > 0) {
-    metaParts.push(
-      `${pluralize(diskCount, 'disk')}${diskBytes > 0 ? ` · ${formatBytes(diskBytes)} allocated` : ''}`,
-    );
+    metaParts.push(`${pluralize(diskCount, 'disk')}${diskBytes > 0 ? ` · ${formatBytes(diskBytes)} allocated` : ''}`);
   }
+  const titleId = `storage-guests-${storage.storage}`;
 
   return (
-    <section
-      id="storage-vms-panel"
-      ref={panelRef}
-      className="panel vm-panel storage-vms-panel"
-      aria-labelledby="storage-vms-title"
-    >
-      <header className="vm-toolbar">
-        <div>
-          <span className="eyebrow">Storage device</span>
-          <h3 id="storage-vms-title" ref={titleRef} tabIndex={-1}>
-            Guests on {storage.storage} <span className="count-badge">{pluralize(guests.length, 'guest')}</span>
-          </h3>
-        </div>
-        <div className="vm-toolbar__controls">
-          <button type="button" className="btn btn--small btn--ghost" onClick={onClose}>
-            <X size={14} />
-            Close
-          </button>
-        </div>
+    <section className="storage-guests" aria-labelledby={titleId}>
+      <header className="storage-guests__head">
+        <h5 id={titleId} className="storage-guests__title">
+          Guests on {storage.storage}
+        </h5>
+        {guests.length > 0 && <p className="storage-guests__meta">{metaParts.join(' · ')}</p>}
       </header>
-      <p className="storage-vms-meta">{metaParts.join(' · ')}</p>
 
       {unreadGuests.length > 0 && (
-        <div className="notice notice--warn storage-vms-notice" role="status">
+        <div className="notice notice--warn storage-guests__notice" role="status">
           <AlertTriangle size={15} />
           <div>
             <span>
@@ -103,7 +71,7 @@ export function StorageVmsPanel({
       )}
 
       {guests.length === 0 ? (
-        <div className="mini-empty mini-empty--panel">
+        <div className="mini-empty storage-guests__empty">
           <HardDrive size={22} />
           <strong>No guests use {storage.storage}.</strong>
           <span>Dashmox lists guests whose configuration has a disk or attached media on this storage.</span>
@@ -114,7 +82,7 @@ export function StorageVmsPanel({
             <ArrowLeftRight size={11} />
             Swipe the table sideways for node, CPU, memory, disks, and tags.
           </p>
-          <div className="table-scroll">
+          <div className="table-scroll storage-guests__scroll">
             <table className="vm-table storage-vm-table">
               <thead>
                 <tr>
@@ -196,7 +164,7 @@ export function StorageVmsPanel({
               </tbody>
             </table>
           </div>
-          <p className="storage-vms-scope">
+          <p className="storage-guests__scope">
             Read from each guest configuration. Includes disks, unused disks, and attached media.
           </p>
         </>

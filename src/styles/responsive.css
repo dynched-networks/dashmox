@@ -121,9 +121,6 @@
   .topbar {
     position: static;
   }
-  .storage-vms-panel {
-    scroll-margin-top: 12px;
-  }
   .hero {
     padding: 26px 28px;
     min-height: 0;
@@ -241,6 +238,36 @@
   .group-editor__filters .filter-builder {
     max-height: none;
     overflow-y: visible;
+  }
+  .storage-item {
+    --storage-gap: 10px;
+  }
+  .storage-item__toggle {
+    grid-template-columns: var(--storage-icon) minmax(0, 1fr) auto 18px;
+    grid-template-areas:
+      "icon title guests chevron"
+      "icon usage usage usage";
+    align-items: start;
+    gap: 9px 10px;
+  }
+  .storage-item__icon {
+    grid-area: icon;
+    align-self: start;
+  }
+  .storage-item__title {
+    grid-area: title;
+    align-self: center;
+  }
+  .storage-item__usage {
+    grid-area: usage;
+  }
+  .storage-item__guests {
+    grid-area: guests;
+    align-self: center;
+  }
+  .storage-item__chevron {
+    grid-area: chevron;
+    align-self: center;
   }
 }
 
@@ -426,21 +453,44 @@
   .snapshot-notice {
     margin: 0 16px 12px;
   }
-  .storage-vms-panel .vm-toolbar__controls {
-    width: auto;
-    margin-left: auto;
+  .storage-panel__intro {
+    margin: -4px 16px 14px;
   }
-  .storage-vms-meta {
-    margin: -4px 16px 12px;
+  .storage-item {
+    --storage-pad: 16px;
+    --storage-icon: 36px;
+    --storage-indent: var(--storage-pad);
   }
-  .storage-vms-notice {
-    margin: 0 16px 12px;
+  .storage-item__icon {
+    border-radius: 11px;
   }
-  .storage-vms-panel .mini-empty {
-    margin: 0 16px 18px;
+  .storage-item__guests svg {
+    display: none;
   }
-  .storage-vms-scope {
-    padding: 12px 16px 14px;
+  .storage-item__toggle {
+    padding: 14px var(--storage-pad);
+  }
+  .storage-item__details {
+    padding: 14px var(--storage-pad);
+  }
+  .storage-detail-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .storage-node-grid {
+    grid-template-columns: 1fr;
+  }
+  .storage-guests__head {
+    padding: 13px var(--storage-pad) 10px;
+  }
+  .storage-guests__notice {
+    margin: 0 var(--storage-pad) 12px;
+  }
+  .storage-guests__empty {
+    margin: 0 var(--storage-pad) 16px;
+  }
+  .storage-guests__scope {
+    padding: 11px var(--storage-pad) 13px;
   }
   .delete-list--snapshots li {
     flex-direction: column;
@@ -488,11 +538,13 @@
     padding-right: 16px;
   }
 
-  .storage-grid {
-    grid-template-columns: 1fr;
+  .storage-vm-table th:first-child,
+  .storage-vm-table td:first-child {
+    padding-left: var(--storage-pad);
   }
-  .storage-card {
-    padding: 18px;
+  .storage-vm-table th:last-child,
+  .storage-vm-table td:last-child {
+    padding-right: var(--storage-pad);
   }
   .move-callout {
     padding: 18px 16px;

@@ -249,4 +249,4 @@ Theme options include Night ops (dark) and Daylight (light), four signal accents
 
 ## Trademarks
 
-Dashmox is an independent proof of concept by Dynched Networks. It is not affiliated with or endorsed by Proxmox Server Solutions GmbH. Proxmox is a registered trademark of Proxmox Server Solutions GmbH. The site mark pairs the Dynched Networks logo with the Proxmox X mark to identify the platform.
+Dashmox is an independent proof of concept by Dynched Networks. It is not affiliated with or endorsed by Proxmox Server Solutions GmbH. Proxmox is a registered trademark of Proxmox Server Solutions GmbH. The site mark fuses the Dynched Networks node motif with the Proxmox X mark to identify the platform.

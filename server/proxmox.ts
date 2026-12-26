@@ -1,4 +1,6 @@
 import type {
+  GuestDeleteFact,
+  GuestDeleteOutcome,
   HostMigrationJob,
   HostMigrationRequest,
   HostPlanFacts,
@@ -364,6 +366,116 @@ export class ProxmoxEngine implements StorageEngine {
       storages: aggregateStorages(entriesByNode),
       generatedAt: new Date().toISOString(),
     };
+  }
+
+  async collectDeleteFacts(vmIds: number[]): Promise<GuestDeleteFact[]> {
+    const resources = arr(await this.client.get<unknown>('/cluster/resources')).map(obj);
+    const nodeStatuses = new Map<string, NodeStatus>();
+    const guests = new Map<number, RawObj>();
+    for (const resource of resources) {
+      if (resource.type === 'node') {
+        const name = typeof resource.node === 'string' ? resource.node : typeof resource.name === 'string' ? resource.name : '';
+        if (name) nodeStatuses.set(name, normalizeNodeStatus(resource.status));
+      } else if (resource.type === 'qemu' || resource.type === 'lxc') {
+        const vmid = asNumber(resource.vmid, 0);
+        if (vmid > 0) guests.set(vmid, resource);
+      }
+    }
+    return vmIds.map((vmid): GuestDeleteFact => {
+      const resource = guests.get(vmid);
+      if (!resource) {
+        return {
+          vmid,
+          name: `VM ${vmid}`,
+          node: '',
+          type: 'qemu',
+          status: 'unknown',
+          lock: null,
+          nodeStatus: 'unknown',
+          missing: true,
+        };
+      }
+      const node = String(resource.node ?? '');
+      return {
+        vmid,
+        name: typeof resource.name === 'string' && resource.name ? resource.name : `VM ${vmid}`,
+        node,
+        type: resource.type === 'lxc' ? 'lxc' : 'qemu',
+        status: normalizeVmStatus(resource.status),
+        lock: typeof resource.lock === 'string' && resource.lock.trim() ? resource.lock.trim() : null,
+        nodeStatus: node ? (nodeStatuses.get(node) ?? 'unknown') : 'unknown',
+      };
+    });
+  }
+
+  /**
+   * Delete one guest and its attached disks. Proxmox removes every disk in the
+   * guest configuration, including unused disks, and keeps CD-ROM ISO images.
+   * purge=1 also removes the guest ID from backup, replication, and HA settings.
+   * destroy-unreferenced-disks stays off, so orphan volumes are not touched.
+   */
+  async deleteGuest(fact: GuestDeleteFact): Promise<GuestDeleteOutcome> {
+    const base = { vmid: fact.vmid, name: fact.name, node: fact.node, type: fact.type };
+    const path = `/nodes/${enc(fact.node)}/${fact.type === 'lxc' ? 'lxc' : 'qemu'}/${fact.vmid}`;
+    try {
+      const upidRaw = await this.client.delete<unknown>(path, { purge: 1 });
+      if (typeof upidRaw !== 'string' || !upidRaw.trim()) {
+        return {
+          ...base,
+          ok: false,
+          warning: null,
+          error: 'Proxmox did not return a task ID for this delete. Check the task list in Proxmox before you try again.',
+        };
+      }
+      const upid = upidRaw.trim();
+      const exit = await this.waitForDeleteTask(fact.node, upid);
+      // The guest is gone (or in an unknown state), so read its storage list again next time.
+      this.vmStorageCache.delete(fact.vmid);
+      if (exit === 'OK') return { ...base, ok: true, warning: null, error: null };
+      const log = await this.fetchTaskLog(fact.node, upid).catch(() => null);
+      if (exit.startsWith('WARNINGS')) {
+        return {
+          ...base,
+          ok: true,
+          warning:
+            'Proxmox finished the delete with warnings. Some disks may not have been removed. Check the task log in Proxmox.',
+          error: null,
+        };
+      }
+      const tail = log
+        ? log
+            .split('\n')
+            .map((line) => line.trim())
+            .filter(Boolean)
+            .slice(-1)[0]
+        : null;
+      return {
+        ...base,
+        ok: false,
+        warning: null,
+        error: `Proxmox task failed: ${exit || 'no exit status'}${tail ? ` (${tail})` : ''}`,
+      };
+    } catch (error) {
+      return { ...base, ok: false, warning: null, error: errorMessage(error) };
+    }
+  }
+
+  /** Poll a Proxmox delete task until it stops and return its exit status. */
+  private async waitForDeleteTask(node: string, upid: string): Promise<string> {
+    const taskUrl = `/nodes/${enc(node)}/tasks/${enc(upid)}/status`;
+    const deadline = Date.now() + 2 * 60_000;
+    while (true) {
+      const status = obj(await this.client.get<unknown>(taskUrl));
+      if (status.status === 'stopped') {
+        return typeof status.exitstatus === 'string' ? status.exitstatus.trim() : '';
+      }
+      if (Date.now() > deadline) {
+        throw new MoveError(
+          `Proxmox is still running task ${upid} after 2 minutes. Check the task list in Proxmox before you continue.`,
+        );
+      }
+      await sleep(750);
+    }
   }
 
   /** Read config (and optionally snapshot counts) for the selected VM IDs. */

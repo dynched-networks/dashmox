@@ -1,4 +1,6 @@
 import type {
+  GuestDeleteFact,
+  GuestDeleteOutcome,
   HostMigrationJob,
   HostMigrationRequest,
   HostPlanFacts,
@@ -41,4 +43,8 @@ export interface StorageEngine {
     hooks: JobHooks,
     signal: AbortSignal,
   ): Promise<JobResult>;
+  /** Read fresh facts for a bulk delete request. */
+  collectDeleteFacts(vmIds: number[]): Promise<GuestDeleteFact[]>;
+  /** Delete one guest and its attached disks. Failures are returned, not thrown. */
+  deleteGuest(fact: GuestDeleteFact): Promise<GuestDeleteOutcome>;
 }

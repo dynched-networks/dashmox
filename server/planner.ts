@@ -19,6 +19,7 @@ import {
   MIGRATION_CONCURRENCY_ERROR,
   parseMigrationConcurrency,
 } from '../shared/migrations.js';
+import { parseVmIdList } from './deletions.js';
 import { ApiError } from './errors.js';
 import { formatBytes } from './util.js';
 
@@ -42,21 +43,14 @@ const MEDIA_SPEC: Record<StorageMediaKind, { noun: string; article: string; cont
   volume: { noun: 'attached volume', article: 'an', content: 'images', contentLabel: 'VM disk images' },
 };
 
+const VM_ID_MESSAGES = {
+  notArray: 'vmIds must be an array of VM IDs.',
+  empty: 'Select at least one VM.',
+  tooMany: 'A plan can include at most 200 VMs.',
+};
+
 function normalizeVmIds(value: unknown): number[] {
-  if (!Array.isArray(value)) {
-    throw new ApiError(400, 'vmIds must be an array of VM IDs.');
-  }
-  const vmIds: number[] = [];
-  for (const item of value) {
-    const vmid = typeof item === 'number' ? item : Number(item);
-    if (!Number.isInteger(vmid) || vmid <= 0 || vmid > 999_999_999) {
-      throw new ApiError(400, `Invalid VM ID "${String(item)}".`);
-    }
-    if (!vmIds.includes(vmid)) vmIds.push(vmid);
-  }
-  if (vmIds.length === 0) throw new ApiError(400, 'Select at least one VM.');
-  if (vmIds.length > 200) throw new ApiError(400, 'A plan can include at most 200 VMs.');
-  return vmIds;
+  return parseVmIdList(value, VM_ID_MESSAGES);
 }
 
 function normalizeBwlimit(value: unknown): number | null {

@@ -99,8 +99,9 @@ export function SettingsPanel({
             </div>
           )}
           <p className="customize__hint">
-            Acknowledgements never hide lost quorum or unknown node status. Migration planning still treats
-            acknowledged nodes as offline and does not target them.
+            When Dashmox sees an acknowledged node online again after it was offline, it removes the acknowledgement.
+            If the node goes offline again later, it needs attention again. Acknowledgements never hide lost quorum or
+            unknown node status. Migration planning still treats acknowledged nodes as offline and does not target them.
           </p>
         </section>
 

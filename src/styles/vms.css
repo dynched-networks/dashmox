@@ -348,9 +348,6 @@
 .vm-table tbody tr.is-selected {
   background: var(--accent-soft);
 }
-.vm-table tbody tr.is-static {
-  opacity: 0.72;
-}
 .vm-table th:first-child,
 .vm-table td:first-child {
   padding-left: 24px;

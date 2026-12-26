@@ -2,6 +2,7 @@ import type { ConsoleSession, ConsoleTarget } from '../shared/console';
 import type { ClusterNodeSettings, ClusterNodeSettingsRecord } from '../shared/settings';
 import type {
   ApiErrorBody,
+  DeleteGuestsResponse,
   HostMigrationPlan,
   HostMigrationRequest,
   MigrationPlan,
@@ -16,6 +17,7 @@ export class ApiRequestError extends Error {
     public readonly status: number,
     public readonly plan?: MigrationPlan,
     public readonly hostPlan?: HostMigrationPlan,
+    public readonly blockers?: string[],
   ) {
     super(message);
     this.name = 'ApiRequestError';
@@ -50,7 +52,7 @@ async function request<T>(url: string, init?: RequestInit, skipUnauthorized = fa
     if (response.status === 401 && !skipUnauthorized) unauthorizedHandler?.();
     const message =
       body && typeof body.error === 'string' ? body.error : `The request failed (HTTP ${response.status}).`;
-    throw new ApiRequestError(message, response.status, body?.plan, body?.hostPlan);
+    throw new ApiRequestError(message, response.status, body?.plan, body?.hostPlan, body?.blockers);
   }
   return payload as T;
 }
@@ -80,6 +82,8 @@ export const api = {
         revision,
       }),
     ),
+  deleteGuests: (vmIds: number[]): Promise<DeleteGuestsResponse> =>
+    request<DeleteGuestsResponse>('/api/vms/delete', jsonRequest('POST', { vmIds })),
   createConsole: (target: ConsoleTarget): Promise<ConsoleSession> =>
     request<ConsoleSession>('/api/console', jsonRequest('POST', target)),
   getRuns: (): Promise<MigrationRun[]> => request<MigrationRun[]>('/api/migrations'),

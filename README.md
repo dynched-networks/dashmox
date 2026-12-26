@@ -7,7 +7,7 @@ Dashmox is an initial proof of concept. It runs as a single Docker container and
 ## What it does
 
 - **Cluster overview** — quorum, nodes and their Proxmox versions, CPU, memory, storage totals, workload shortcuts, recent moves, and calm states for planned offline nodes. In live mode Dashmox caches each node's version for up to 5 minutes; an offline node keeps its last known version, and a node without a reported version shows `PVE unknown`.
-- **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core". You can pick VMs by hand, or use filters such as "uses ceph-hdd" or "shared storage only" to narrow the list and tick the VMs to add.
+- **Virtual machines** — search and filter the inventory, pick VMs one by one, and create saved workload groups such as "Production core". You can pick VMs by hand, or use filters such as "uses ceph-hdd" or "shared storage only" to narrow the list and tick the VMs to add. Select guests in the list to delete them and all their attached disks.
 - **Storage** — per-datastore capacity, usage, content types, formats, and node availability.
 - **Storage moves** — a three-step wizard (Sources → Target → Review) that plans and runs all disk moves for a VM or group.
 - **Host migrations** — move several VMs to another node from the same wizard. Dashmox checks shared storage, node state, target storage access, and target memory before it allows a run.
@@ -37,10 +37,11 @@ If you keep some nodes powered off on purpose, you can acknowledge them so Dashm
 
 - Open **Node settings** in the sidebar or top bar. Switch on **Acknowledge** for each node you stop on purpose. You can do this while the node is online, before you shut it down.
 - An acknowledgement applies only while the node is offline. The overview stays calm, shows how many nodes are offline as planned, and keeps the node name visible.
+- When an acknowledged node comes back online, Dashmox removes its acknowledgement. If that node goes offline again later, it needs attention again. Dashmox reads node status when cluster data loads or refreshes (every 15 seconds while a browser is open). An acknowledgement you set while the node was online clears only after Dashmox has seen the node offline and then online. If no browser was open while the node was offline, the acknowledgement stays.
 - When a node is offline and not yet acknowledged, choose **Acknowledge** on its row in **Cluster nodes** on the Overview page.
 - Acknowledgements do not hide real problems. Lost quorum still shows a warning, and a node with unknown status still needs attention. Migration planning still treats acknowledged nodes as offline and never targets them.
 - Acknowledgements belong to the current cluster name. If you point Dashmox at a different cluster, saved node names from the old cluster do not apply, even when the new cluster uses the same node names.
-- Live mode saves acknowledgements to `DATA_DIR/settings.json` on the Dashmox server, so every browser sees them. If the file cannot be written, Dashmox keeps the old settings and shows an error. If another browser saved settings first, Dashmox asks you to check the latest state before you try again. Demo mode keeps settings in memory until the server restarts. Saved names that are not in the current cluster stay listed in **Node settings** so you can remove them. A settings file from an older Dashmox version has no cluster name; Dashmox attaches that old list to the first cluster it reads after the upgrade.
+- Live mode saves acknowledgements to `DATA_DIR/settings.json` on the Dashmox server, so every browser sees them. If the file cannot be written, Dashmox keeps the old settings and shows an error. If another browser saved settings first, Dashmox asks you to check the latest state before you try again. The same file records which acknowledgements were used while their node was offline, so Dashmox still clears them when the node comes back online after a server restart. Demo mode keeps settings in memory until the server restarts. Saved names that are not in the current cluster stay listed in **Node settings** so you can remove them. A settings file from an older Dashmox version has no cluster name; Dashmox attaches that old list to the first cluster it reads after the upgrade. An old acknowledgement counts as used, so it clears when its node is online again.
 
 ## Web consoles
 
@@ -126,13 +127,14 @@ Set these environment variables in `.env`. For `docker run`, pass the container 
    - `VM.Audit` — read VM configuration, disks, and snapshots
    - `VM.Config.Disk` — move VM disks
    - `VM.Migrate` — migrate VMs between cluster nodes
+   - `VM.Allocate` — delete guests and their attached disks (optional; required for guest delete)
    - `Datastore.Audit` — read storage status
    - `Datastore.AllocateSpace` — write to the target storage
    - `Sys.Console` — open host terminals (optional; required for host consoles)
    - `VM.Console` — open VM and container consoles (optional; required for guest consoles)
 2. **Datacenter → Permissions → Users** and add a user, for example `dashmox@pve`, or use an existing account.
 3. **Datacenter → Permissions → API Tokens** and create a token for that user, for example `dashmox@pve!dashmox`. Save the secret; Proxmox shows it only once. Leave **Privilege Separation** unchecked so the token inherits the user's permissions, or grant the same role to the token path separately.
-4. **Datacenter → Permissions → Add → User Permission**: choose the user, path `/`, and the `Dashmox` role. If you prefer tighter scope, grant the audit privileges at `/`, `VM.Config.Disk` and `VM.Migrate` on `/vms`, and `Datastore.AllocateSpace` on the target storage path.
+4. **Datacenter → Permissions → Add → User Permission**: choose the user, path `/`, and the `Dashmox` role. If you prefer tighter scope, grant the audit privileges at `/`, `VM.Config.Disk`, `VM.Migrate`, and `VM.Allocate` on `/vms`, and `Datastore.AllocateSpace` on the target storage path.
 
 Set `PROXMOX_TOKEN_ID` to the full token ID (`user@realm!token-name`) and `PROXMOX_TOKEN_SECRET` to the secret.
 
@@ -174,11 +176,30 @@ Host migration checks:
 
 When you press start, the server rebuilds the plan again from fresh facts and rejects the run if anything is blocked. VMs migrate **up to the chosen number of VMs at a time** (1 to 8, default 1). After the first failure, no new migrations start: migrations already running finish, and waiting VMs are marked skipped. You can stop an active run; active Proxmox tasks are cancelled. Finished VMs stay on the target node. Proxmox task logs show up when a task fails or ends with warnings.
 
+## Delete guests
+
+You can delete one guest or several guests at once from **Virtual machines**.
+
+1. Tick the checkboxes for the VMs, containers, or templates to delete. The header checkbox selects every visible QEMU VM that is not a template, so a move stays available for them. Tick a container or a template on its own row to delete it.
+2. Choose **Delete** in the selection bar. A warning dialog lists each selected guest, its node, and its disk size, and states that all attached disks are deleted.
+3. Choose **Delete** in the dialog to confirm. Dashmox deletes a guest only after you confirm this warning.
+
+What the delete does:
+
+- Dashmox sends the Proxmox delete request with `purge=1`. Proxmox removes the guest configuration and every disk in it, including `unused` disks, from storage. Attached CD-ROM ISO images are not deleted. `purge=1` also removes the guest ID from backup, replication, and HA job settings in Proxmox.
+- Dashmox does not set `destroy-unreferenced-disks`. Volumes with the guest ID that are not in the guest configuration stay on storage.
+- The guest must be stopped. Running, paused, unknown, or locked guests, guests on a node that is not online, guests in an active Dashmox migration, and guest IDs that are not in the cluster block the whole request. Dashmox shows the reasons in the dialog or after a `409` response, and deletes nothing.
+- If Proxmox refuses a delete in its task (for example, a guest with the Proxmox protection flag or a template with linked clones), Dashmox reports the error for that guest and continues with the other guests.
+- Dashmox sends the delete requests one at a time. If Proxmox finishes a delete with warnings, Dashmox reports the guest as deleted with a warning. If a delete task fails, the other guests are still deleted and the failed guest stays listed in the dialog.
+- Bulk delete includes LXC containers and templates. Moves in the selection bar still support QEMU VMs only. The server reads fresh cluster facts before it starts. In demo mode, the demo cluster and storage usage change until the server restarts.
+- In live mode the Proxmox token or user needs `VM.Allocate` on `/vms/{vmid}`. Proxmox requires that privilege for delete requests, even when the guest is stopped. Dashmox waits up to 2 minutes for each Proxmox delete task.
+
 ## Important limitations
 
 - **Storage moves stay on one node.** Proxmox's `move_disk` API moves a disk to a storage available on the VM's current node. To move a VM to another node, use a host migration.
+- **Guest deletes do not stop guests.** Dashmox deletes only stopped guests. It does not force-stop a running or paused guest, and it does not delete volumes that are not in the guest configuration.
 - **Host migrations need shared storage.** Dashmox blocks host migrations if a selected VM has a disk or attached volume (ISO, cloud-init) on node-local storage, uses a physical host device, is locked, if shared storage is unavailable or unhealthy on a source or target node, or if a source or target node is offline. Dashmox does not copy node-local disks. Use Proxmox directly if you need a migration with local disks.
-- **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state, open host and guest consoles, and start storage moves or host migrations in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
+- **Proof of concept security.** Dashmox has one shared admin password and no built-in HTTPS or per-user accounts. Anyone with the password can view cluster state, open host and guest consoles, start storage moves or host migrations, and delete guests and their disks in live mode. Put it behind a trusted network, VPN, or HTTPS reverse proxy. Do not expose it to the internet.
 - **Demo resets.** Demo runs and node acknowledgements live in memory, and the demo cluster resets when the server restarts. Live runs are saved to `DATA_DIR/dashmox.json`; runs interrupted by a restart are marked failed so they do not stay "running" forever. Live node acknowledgements are saved to `DATA_DIR/settings.json` under the cluster name.
 - **Cluster scope uses the cluster name.** Node acknowledgements match the cluster name that Proxmox reports. Two different clusters with the same cluster name are not told apart. When Proxmox does not report a cluster name, Dashmox uses "Proxmox cluster" for all such connections.
 - **Browser-local appearance and groups.** Theme, accent color, density, scale, grid, and VM groups are stored in `localStorage` per browser and per mode. A group keeps the VM IDs you picked in that browser. Node acknowledgements are not browser-local; they are saved on the Dashmox server.
@@ -198,6 +219,7 @@ All API routes except `GET /api/health`, `POST /api/auth/login`, and `POST /api/
 | `GET` | `/api/overview` | Cluster, node, VM, and storage summary. |
 | `GET` | `/api/settings?cluster=Northstar` | Acknowledged offline nodes for one cluster, with its revision. |
 | `PUT` | `/api/settings` | Replace one cluster's list with `{ "cluster": "Northstar", "acknowledgedOfflineNodes": ["pve-03"] }`. |
+| `POST` | `/api/vms/delete` | Re-read fresh guest facts, then delete stopped guests and their attached disks with `{ "vmIds": [105, 111] }`. Returns `409` with `blockers` if any guest is blocked. |
 | `POST` | `/api/console` | Create a short-lived console session for `{ "kind": "node", "node": "pve-01" }`, `{ "kind": "qemu", "node": "pve-01", "vmid": 101 }`, or `{ "kind": "lxc", "node": "pve-03", "vmid": 120 }`. |
 | `GET` (WebSocket) | `/api/console/ws?id=...` | Relay terminal or VNC data for a console session. Needs the session cookie and a same-site origin. |
 | `POST` | `/api/migrations/plan` | Build a side-effect-free storage move plan from fresh facts. |
@@ -238,7 +260,7 @@ Example host migration plan request:
 
 ```
 server/          Express API, Proxmox client, planner, runner, demo engine
-shared/types.ts  Types shared by the API and UI
+shared/          Types and shared rules used by the API and UI
 src/             React UI, pages, components, browser-local state
 src/styles/      Hand-written CSS (themes, layout, responsive rules)
 Dockerfile       Multi-stage build for the single container

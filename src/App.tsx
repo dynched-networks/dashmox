@@ -273,6 +273,16 @@ export default function App() {
     }
   }, []);
 
+  // Read cluster data first, then settings, because an overview read can clear
+  // acknowledgements for nodes that came back online.
+  const refreshCluster = useCallback(
+    async (quiet = false): Promise<void> => {
+      await refreshOverview(quiet);
+      await refreshSettings();
+    },
+    [refreshOverview, refreshSettings],
+  );
+
   // Check the session once at startup.
   useEffect(() => {
     void refreshOverview(false, true);
@@ -284,23 +294,17 @@ export default function App() {
     void refreshRuns();
     void refreshSettings();
     const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void refreshOverview(true);
-        void refreshSettings();
-      }
+      if (document.visibilityState === 'visible') void refreshCluster(true);
     }, 15_000);
     const onVisibility = (): void => {
-      if (document.visibilityState === 'visible') {
-        void refreshOverview(true);
-        void refreshSettings();
-      }
+      if (document.visibilityState === 'visible') void refreshCluster(true);
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [auth, refreshOverview, refreshRuns, refreshSettings]);
+  }, [auth, refreshCluster, refreshRuns]);
 
   // Any protected request that gets HTTP 401 sends the user back to the login page.
   useEffect(() => {
@@ -491,10 +495,7 @@ export default function App() {
           overview={overview}
           syncedAt={overview.generatedAt}
           refreshing={refreshing}
-          onRefresh={() => {
-            void refreshOverview();
-            void refreshSettings();
-          }}
+          onRefresh={() => void refreshCluster()}
           onOpenSettings={() => setSettingsOpen(true)}
           onOpenCustomize={() => setCustomizeOpen(true)}
           onOpenWizard={() => openWizard([])}
@@ -507,7 +508,7 @@ export default function App() {
             <span>
               <strong>Connection lost.</strong> Showing the last known cluster state. {refreshError}
             </span>
-            <button type="button" className="btn btn--tiny btn--ghost" onClick={() => void refreshOverview()}>
+            <button type="button" className="btn btn--tiny btn--ghost" onClick={() => void refreshCluster()}>
               {refreshing ? <LoaderCircle size={13} className="spin" /> : <RefreshCw size={13} />}
               Retry
             </button>
@@ -537,6 +538,7 @@ export default function App() {
               onGroupsChange={updateGroups}
               onMoveVmIds={(ids) => openWizard(ids, 'storage')}
               onMigrateVmIds={(ids) => openWizard(ids, 'host')}
+              onGuestsDeleted={() => void refreshOverview(true)}
               onOpenConsole={openConsole}
               notify={notify}
             />

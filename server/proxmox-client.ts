@@ -79,8 +79,8 @@ export class ProxmoxClient {
     return this.request<T>('POST', path, undefined, body);
   }
 
-  delete<T>(path: string): Promise<T> {
-    return this.request<T>('DELETE', path);
+  delete<T>(path: string, query?: Query): Promise<T> {
+    return this.request<T>('DELETE', path, query);
   }
 
   /** Open an authenticated WebSocket to the Proxmox API (used by console proxy sessions). */

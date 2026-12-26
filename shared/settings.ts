@@ -24,6 +24,13 @@ export interface AppSettingsRecord extends AppSettings {
   revision: number;
 }
 
+/**
+ * Acknowledgements that have been used: the node was acknowledged while it was
+ * offline, or Dashmox saw the node offline while it was acknowledged. Dashmox
+ * clears a used acknowledgement when the node comes back online.
+ */
+export type AppliedAcknowledgements = Record<string, string[]>;
+
 export const MAX_ACKNOWLEDGED_NODES = 200;
 export const MAX_NODE_NAME_LENGTH = 128;
 export const MAX_CLUSTER_NAME_LENGTH = 128;
@@ -82,6 +89,23 @@ export function normalizeAppSettings(value: unknown): AppSettings {
 export function normalizeAppSettingsRecord(value: unknown): AppSettingsRecord {
   const raw = isRecord(value) ? value : {};
   return { ...normalizeAppSettings(value), revision: cleanRevision(raw.revision) };
+}
+
+/** Build a sanitized applied-acknowledgement map from stored settings data. */
+export function normalizeAppliedAcknowledgements(value: unknown): AppliedAcknowledgements {
+  const raw = isRecord(value) ? value : {};
+  const rawMap = raw.appliedAcknowledgementsByCluster;
+  const entries: Array<[string, string[]]> = [];
+  if (isRecord(rawMap)) {
+    for (const [key, list] of Object.entries(rawMap)) {
+      if (entries.length >= MAX_ACKNOWLEDGED_CLUSTERS) break;
+      const cluster = normalizeClusterName(key);
+      if (!cluster) continue;
+      const nodes = cleanNodeNames(list);
+      if (nodes.length > 0) entries.push([cluster, nodes]);
+    }
+  }
+  return Object.fromEntries(entries);
 }
 
 /** Read the unscoped list from a version 1 settings file, if this is one. */

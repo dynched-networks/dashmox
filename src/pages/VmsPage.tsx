@@ -10,11 +10,14 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ConsoleTarget } from '../../shared/console';
+import { deleteGuestBlockers } from '../../shared/deletions';
 import type { Overview, VmInfo } from '../../shared/types';
+import { ApiRequestError, api } from '../api';
 import { formatBytes, formatUptime, pluralize } from '../lib/format';
 import { newGroupId, resolveGroupMembers, type VmGroup } from '../lib/groups';
 import type { ToastKind } from '../components/Toasts';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { DeleteGuestsDialog } from '../components/DeleteGuestsDialog';
 import { GroupEditor, type GroupDraft } from '../components/GroupEditor';
 import { Meter, usageTone } from '../components/Meter';
 import { StatusPill } from '../components/Status';
@@ -25,6 +28,7 @@ interface VmsPageProps {
   onGroupsChange: (groups: VmGroup[]) => void;
   onMoveVmIds: (ids: number[]) => void;
   onMigrateVmIds: (ids: number[]) => void;
+  onGuestsDeleted: () => void;
   onOpenConsole: (target: ConsoleTarget, label: string) => void;
   notify: (kind: ToastKind, title: string, message?: string) => void;
 }
@@ -35,7 +39,16 @@ function isMovable(vm: VmInfo): boolean {
   return vm.type === 'qemu' && !vm.template;
 }
 
-export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigrateVmIds, onOpenConsole, notify }: VmsPageProps) {
+export function VmsPage({
+  overview,
+  groups,
+  onGroupsChange,
+  onMoveVmIds,
+  onMigrateVmIds,
+  onGuestsDeleted,
+  onOpenConsole,
+  notify,
+}: VmsPageProps) {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [nodeFilter, setNodeFilter] = useState('all');
@@ -43,19 +56,49 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<VmGroup | null>(null);
   const [deletingGroup, setDeletingGroup] = useState<VmGroup | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteErrors, setDeleteErrors] = useState<string[]>([]);
 
-  const movableIds = useMemo(
-    () => new Set(overview.vms.filter(isMovable).map((vm) => vm.vmid)),
-    [overview.vms],
-  );
+  const guestIds = useMemo(() => new Set(overview.vms.map((vm) => vm.vmid)), [overview.vms]);
 
-  // Drop selected IDs that are no longer movable when the inventory refreshes.
+  // Drop selected IDs that are no longer in the inventory when cluster data refreshes.
   useEffect(() => {
     setSelected((previous) => {
-      const next = new Set([...previous].filter((id) => movableIds.has(id)));
+      const next = new Set([...previous].filter((id) => guestIds.has(id)));
       return next.size === previous.size ? previous : next;
     });
-  }, [movableIds]);
+  }, [guestIds]);
+
+  const selectedVms = useMemo(
+    () => overview.vms.filter((vm) => selected.has(vm.vmid)).sort((a, b) => a.vmid - b.vmid),
+    [overview.vms, selected],
+  );
+  const selectedIds = selectedVms.map((vm) => vm.vmid);
+  const allSelectedMovable = selectedVms.length > 0 && selectedVms.every(isMovable);
+  const moveDisabledReason = allSelectedMovable
+    ? undefined
+    : 'Moves support QEMU VMs only. Unselect containers and templates to move them.';
+  const nodeStatuses = useMemo(
+    () => new Map(overview.nodes.map((node) => [node.node, node.status])),
+    [overview.nodes],
+  );
+  // Block the delete before it starts when the current inventory already shows a problem.
+  const deleteBlockers = useMemo(
+    () =>
+      selectedVms.flatMap((vm) =>
+        deleteGuestBlockers({
+          vmid: vm.vmid,
+          name: vm.name,
+          node: vm.node,
+          type: vm.type,
+          status: vm.status,
+          lock: null,
+          nodeStatus: nodeStatuses.get(vm.node) ?? 'unknown',
+        }),
+      ),
+    [selectedVms, nodeStatuses],
+  );
 
   const workloads = overview.vms.filter(isMovable);
   const running = workloads.filter((vm) => vm.status === 'running').length;
@@ -77,6 +120,8 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
     );
   });
 
+  // The header checkbox keeps the move workflow: it ticks visible QEMU VMs that are not templates.
+  // Containers and templates can still be ticked on their own row to delete them.
   const visibleMovable = filtered.filter(isMovable);
   const allVisibleSelected = visibleMovable.length > 0 && visibleMovable.every((vm) => selected.has(vm.vmid));
   const nodeNames = overview.nodes.map((node) => node.node);
@@ -149,6 +194,69 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
     notify('info', 'Group deleted', `${deletingGroup.name}. Its VMs were not changed.`);
     setDeletingGroup(null);
   };
+
+  const openDeleteGuests = (): void => {
+    setDeleteErrors([]);
+    setDeleteOpen(true);
+  };
+
+  const closeDeleteGuests = (): void => {
+    if (deleting) return;
+    setDeleteOpen(false);
+    setDeleteErrors([]);
+  };
+
+  const confirmDeleteGuests = async (): Promise<void> => {
+    if (deleting || deleteBlockers.length > 0 || selectedIds.length === 0) return;
+    setDeleting(true);
+    setDeleteErrors([]);
+    try {
+      const { results } = await api.deleteGuests(selectedIds);
+      const deleted = results.filter((result) => result.ok);
+      const failed = results.filter((result) => !result.ok);
+      const warned = deleted.filter((result) => result.warning);
+      const deletedIds = new Set(deleted.map((result) => result.vmid));
+      if (deletedIds.size > 0) {
+        setSelected((previous) => new Set([...previous].filter((id) => !deletedIds.has(id))));
+        onGuestsDeleted();
+      }
+      if (failed.length > 0) {
+        // Keep the failed guests selected so you can check the list and try again.
+        setDeleteErrors(failed.map((result) => `${result.name} (${result.vmid}): ${result.error ?? 'Delete failed.'}`));
+        notify(
+          'error',
+          failed.length === 1 ? 'Guest was not deleted' : `${failed.length} guests were not deleted`,
+          deleted.length > 0
+            ? `${deleted.length} ${deleted.length === 1 ? 'guest was' : 'guests were'} deleted before the error.`
+            : undefined,
+        );
+        return;
+      }
+      setDeleteOpen(false);
+      notify(
+        'success',
+        deleted.length === 1 ? `${deleted[0]!.name} deleted` : `${deleted.length} guests deleted`,
+        warned.length > 0
+          ? `Proxmox finished ${warned.length === 1 ? 'one delete' : `${warned.length} deletes`} with warnings. Check the task log in Proxmox.`
+          : 'All attached disks were removed from storage.',
+      );
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not delete the selected guests.';
+      const blockers = error instanceof ApiRequestError ? (error.blockers ?? []) : [];
+      setDeleteErrors(blockers.length > 0 ? blockers : [message]);
+      notify('error', 'Guests were not deleted', message);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // Close the dialog when a refresh removes every guest in it.
+  useEffect(() => {
+    if (deleteOpen && !deleting && selectedVms.length === 0) {
+      setDeleteOpen(false);
+      setDeleteErrors([]);
+    }
+  }, [deleteOpen, deleting, selectedVms.length]);
 
   return (
     <div className="page-stack">
@@ -347,14 +455,18 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
           <div className="selection-bar">
             <div className="selection-bar__copy">
               <span className="selection-bar__mark" />
-              <strong>{pluralize(selected.size, 'VM')} selected</strong>
-              <span>for an ad-hoc move</span>
+              <strong>{pluralize(selected.size, 'guest')} selected</strong>
+              <span>
+                {allSelectedMovable ? 'for an ad-hoc move or delete' : 'delete only · moves need QEMU VMs'}
+              </span>
             </div>
             <div className="selection-bar__actions">
               <button
                 type="button"
                 className="btn btn--small btn--primary"
-                onClick={() => onMoveVmIds([...selected].sort((a, b) => a - b))}
+                onClick={() => onMoveVmIds(selectedIds)}
+                disabled={!allSelectedMovable}
+                title={moveDisabledReason}
               >
                 <ArrowLeftRight size={14} />
                 Move storage
@@ -362,10 +474,16 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
               <button
                 type="button"
                 className="btn btn--small btn--secondary"
-                onClick={() => onMigrateVmIds([...selected].sort((a, b) => a - b))}
+                onClick={() => onMigrateVmIds(selectedIds)}
+                disabled={!allSelectedMovable}
+                title={moveDisabledReason}
               >
                 <Server size={14} />
                 Migrate host
+              </button>
+              <button type="button" className="btn btn--small btn--danger-ghost" onClick={openDeleteGuests}>
+                <Trash2 size={14} />
+                Delete
               </button>
               <button type="button" className="btn btn--small btn--ghost" onClick={() => setSelected(new Set())}>
                 Clear
@@ -420,18 +538,13 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
                   const memFraction = vm.maxmem > 0 ? vm.mem / vm.maxmem : 0;
                   const prefix = vm.type === 'lxc' ? 'CT' : 'VM';
                   return (
-                    <tr
-                      key={`${vm.node}-${vm.vmid}`}
-                      className={`${checked ? 'is-selected' : ''} ${movable ? '' : 'is-static'}`}
-                    >
+                    <tr key={`${vm.node}-${vm.vmid}`} className={checked ? 'is-selected' : ''}>
                       <td className="col-check">
                         <input
                           type="checkbox"
                           checked={checked}
-                          disabled={!movable}
                           onChange={() => toggleSelected(vm.vmid)}
                           aria-label={`Select ${vm.name}`}
-                          title={movable ? undefined : 'Containers and templates are not supported by migrations'}
                         />
                       </td>
                       <td>
@@ -560,6 +673,16 @@ export function VmsPage({ overview, groups, onGroupsChange, onMoveVmIds, onMigra
         onClose={closeEditor}
         onSave={handleSaveGroup}
         onRequestDelete={requestDeleteFromEditor}
+      />
+
+      <DeleteGuestsDialog
+        open={deleteOpen}
+        guests={selectedVms}
+        blockers={deleteBlockers}
+        errors={deleteErrors}
+        busy={deleting}
+        onCancel={closeDeleteGuests}
+        onConfirm={() => void confirmDeleteGuests()}
       />
 
       <ConfirmDialog

@@ -1,4 +1,6 @@
 import type {
+  GuestDeleteFact,
+  GuestDeleteOutcome,
   HostMigrationJob,
   HostMigrationRequest,
   HostPlanFacts,
@@ -195,6 +197,8 @@ interface VmSeed {
   usedRatio: number;
   disks?: Array<[key: string, storage: string, sizeBytes: number, unused?: boolean]>;
   lxcDiskGiB?: number;
+  /** Storage that holds the container root filesystem in the demo cluster. */
+  lxcStorage?: string;
 }
 
 const VM_SEEDS: VmSeed[] = [
@@ -424,6 +428,7 @@ const VM_SEEDS: VmSeed[] = [
     pool: 'infra',
     usedRatio: 0.35,
     lxcDiskGiB: 8,
+    lxcStorage: 'local-zfs',
   },
 ];
 
@@ -438,6 +443,7 @@ interface DemoVm {
   pool: string | null;
   usedRatio: number;
   lxcMaxDisk: number | null;
+  lxcStorage: string | null;
 }
 
 function makeDisk(
@@ -487,6 +493,7 @@ function createVm(seed: VmSeed): DemoVm {
     pool: seed.pool ?? null,
     usedRatio: seed.usedRatio,
     lxcMaxDisk: seed.lxcDiskGiB ? g(seed.lxcDiskGiB) : null,
+    lxcStorage: seed.lxcStorage ?? null,
   };
 }
 
@@ -648,6 +655,59 @@ export class DemoEngine implements StorageEngine {
       storagesByNode[node] = entries.map((entry) => toNodeStatus(structuredClone(entry), node));
     }
     return { vms, nodes, storagesByNode };
+  }
+
+  async collectDeleteFacts(vmIds: number[]): Promise<GuestDeleteFact[]> {
+    return vmIds.map((vmid): GuestDeleteFact => {
+      const vm = this.vms.find((candidate) => candidate.fact.vmid === vmid);
+      if (!vm) {
+        return {
+          vmid,
+          name: `VM ${vmid}`,
+          node: '',
+          type: 'qemu',
+          status: 'unknown',
+          lock: null,
+          nodeStatus: 'unknown',
+          missing: true,
+        };
+      }
+      return {
+        vmid,
+        name: vm.fact.name,
+        node: vm.fact.node,
+        type: vm.fact.type,
+        status: vm.fact.status,
+        lock: null,
+        nodeStatus: 'online',
+      };
+    });
+  }
+
+  async deleteGuest(fact: GuestDeleteFact): Promise<GuestDeleteOutcome> {
+    // Simulated task time, so the UI shows its busy state.
+    await new Promise((resolve) => setTimeout(resolve, 180));
+    const base = { vmid: fact.vmid, name: fact.name, node: fact.node, type: fact.type };
+    const index = this.vms.findIndex((candidate) => candidate.fact.vmid === fact.vmid);
+    if (index < 0) {
+      return { ...base, ok: false, warning: null, error: `VM ${fact.vmid} is not in the cluster.` };
+    }
+    const vm = this.vms[index]!;
+    if (vm.fact.status !== 'stopped') {
+      return {
+        ...base,
+        ok: false,
+        warning: null,
+        error: `${vm.fact.name} is ${vm.fact.status}. Stop it before you delete it.`,
+      };
+    }
+    // Proxmox removes every disk in the guest configuration, including unused disks.
+    for (const disk of vm.fact.disks) this.adjustStorage(disk.sourceStorage, vm.fact.node, -disk.sizeBytes);
+    if (vm.fact.disks.length === 0 && vm.lxcStorage && vm.lxcMaxDisk) {
+      this.adjustStorage(vm.lxcStorage, vm.fact.node, -vm.lxcMaxDisk);
+    }
+    this.vms.splice(index, 1);
+    return { ...base, ok: true, warning: null, error: null };
   }
 
   async executeDisk(

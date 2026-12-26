@@ -5,8 +5,16 @@ import { randomUUID } from 'node:crypto';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { validateConsoleTargetInput } from '../shared/console.js';
+import { deleteGuestBlockers } from '../shared/deletions.js';
 import { normalizeClusterName, validateClusterNodeSettingsInput } from '../shared/settings.js';
-import type { HostMigrationJob, HostMigrationRun, MigrationJob, MigrationRun } from '../shared/types.js';
+import type {
+  DeleteGuestsResponse,
+  GuestDeleteOutcome,
+  HostMigrationJob,
+  HostMigrationRun,
+  MigrationJob,
+  MigrationRun,
+} from '../shared/types.js';
 import {
   AuthManager,
   LoginThrottle,
@@ -17,6 +25,7 @@ import {
 } from './auth.js';
 import { loadConfig, type AppConfig } from './config.js';
 import { ConsoleManager, attachConsoleWebSockets } from './console.js';
+import { activeRunVmIds, normalizeDeleteVmIds } from './deletions.js';
 import { DemoEngine } from './demo.js';
 import type { StorageEngine } from './engine.js';
 import { ApiError, ProxmoxHttpError, UpstreamError, errorMessage } from './errors.js';
@@ -133,7 +142,18 @@ app.use('/api', requireSession(auth));
 app.use('/api', jsonBody);
 
 app.get('/api/overview', async (_req, res) => {
-  res.json(await engine.getOverview());
+  const overview = await engine.getOverview();
+  try {
+    // Clear acknowledgements for nodes that are online again. A failed write
+    // keeps the saved settings; the next overview read tries again.
+    settingsStore.noteNodeStatuses(
+      overview.clusterName,
+      overview.nodes.map((node) => ({ node: node.node, status: node.status })),
+    );
+  } catch (error) {
+    console.error(`Dashmox could not update node acknowledgements: ${errorMessage(error)}`);
+  }
+  res.json(overview);
 });
 
 app.get('/api/settings', (req, res) => {
@@ -153,6 +173,29 @@ app.put('/api/settings', (req, res) => {
     }
     throw new ApiError(500, 'Dashmox could not save node settings. Check that the data folder is writable.');
   }
+});
+
+app.post('/api/vms/delete', async (req, res) => {
+  const body = req.body as { vmIds?: unknown } | undefined;
+  const vmIds = normalizeDeleteVmIds(body?.vmIds);
+  // Always re-read cluster state, then block the whole request when any guest cannot be deleted.
+  const facts = await engine.collectDeleteFacts(vmIds);
+  const activeVmIds = activeRunVmIds(store.all());
+  const blockers = facts.flatMap((fact) => deleteGuestBlockers(fact, activeVmIds.has(fact.vmid)));
+  if (blockers.length > 0) {
+    res.status(409).json({
+      error: `Delete blocked: ${blockers[0]}`,
+      blockers,
+    });
+    return;
+  }
+  // Delete one guest at a time. A failed guest does not stop the remaining deletes.
+  const results: GuestDeleteOutcome[] = [];
+  for (const fact of facts) {
+    results.push(await engine.deleteGuest(fact));
+  }
+  const response: DeleteGuestsResponse = { results };
+  res.json(response);
 });
 
 app.post('/api/console', async (req, res) => {

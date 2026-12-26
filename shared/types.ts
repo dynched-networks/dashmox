@@ -337,8 +337,37 @@ export interface HostMigrationRun extends MigrationRunBase {
 
 export type MigrationRun = StorageMigrationRun | HostMigrationRun;
 
+export interface GuestDeleteFact {
+  vmid: number;
+  name: string;
+  node: string;
+  type: VmType;
+  status: VmStatus;
+  /** Proxmox lock name (for example "backup") when the guest is locked. */
+  lock: string | null;
+  nodeStatus: NodeStatus;
+  /** True when the guest ID is not in the cluster. */
+  missing?: boolean;
+}
+
+export interface GuestDeleteOutcome {
+  vmid: number;
+  name: string;
+  node: string;
+  type: VmType;
+  /** True when Proxmox finished the delete task, with or without warnings. */
+  ok: boolean;
+  warning: string | null;
+  error: string | null;
+}
+
+export interface DeleteGuestsResponse {
+  results: GuestDeleteOutcome[];
+}
+
 export interface ApiErrorBody {
   error: string;
   plan?: MigrationPlan;
   hostPlan?: HostMigrationPlan;
+  blockers?: string[];
 }

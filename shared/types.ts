@@ -23,6 +23,19 @@ export interface NodeInfo {
   level: string | null;
 }
 
+export interface VmStorageAttachment {
+  /** Storage ID that holds this disk or media. */
+  storage: string;
+  /** Config key, for example scsi0, efidisk0, ide2, or unused0. */
+  key: string;
+  volid: string;
+  /** Provisioned disk size in bytes. Zero for media and when the config has no size. */
+  sizeBytes: number;
+  unused: boolean;
+  /** 'disk' for a disk, or the media kind for an ISO, cloud-init, or volume entry. */
+  kind: 'disk' | Exclude<VmMediaKind, 'host'>;
+}
+
 export interface VmInfo {
   vmid: number;
   name: string;
@@ -44,6 +57,11 @@ export interface VmInfo {
   storages: string[];
   /** True when Dashmox read the guest configuration and storages is complete. */
   storagesKnown: boolean;
+  /**
+   * Disks and attached media with their storage device.
+   * null when Dashmox did not read the guest configuration.
+   */
+  storageAttachments: VmStorageAttachment[] | null;
 }
 
 export interface StorageNodeStatus {

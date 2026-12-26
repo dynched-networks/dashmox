@@ -20,12 +20,19 @@ import type {
   StorageNodeStatus,
   VmInfo,
   VmPlanFact,
+  VmStorageAttachment,
   VmStatus,
   VmType,
 } from '../shared/types.js';
 import type { JobHooks, JobResult, StorageEngine } from './engine.js';
 import { MoveError, cancelledError, errorMessage, isCancelledError } from './errors.js';
-import { parseQemuDisks, parseQemuMedia, storagesForVm } from './planner.js';
+import {
+  parseLxcDisks,
+  parseQemuDisks,
+  parseQemuMedia,
+  storageAttachmentsFor,
+  storagesFromAttachments,
+} from './planner.js';
 import type { ProxmoxClient } from './proxmox-client.js';
 import { aggregateStorages, parseStorageEntry, toNodeStatus, type RawStorageEntry } from './storage.js';
 import {
@@ -178,11 +185,15 @@ interface TaskOutcome {
   lateFinish: boolean;
 }
 
-interface VmStorageCacheEntry {
-  node: string;
-  expiresAt: number;
+interface VmStorageReadResult {
   ok: boolean;
   storages: string[];
+  attachments: VmStorageAttachment[];
+}
+
+interface VmStorageCacheEntry extends VmStorageReadResult {
+  node: string;
+  expiresAt: number;
   warnedAt: number;
 }
 
@@ -197,34 +208,47 @@ export class ProxmoxEngine implements StorageEngine {
   private readonly vmStorageCache = new Map<number, VmStorageCacheEntry>();
   private readonly vmStorageInflight = new Map<
     number,
-    { node: string; promise: Promise<{ ok: boolean; storages: string[] }> }
+    { node: string; promise: Promise<VmStorageReadResult> }
   >();
   private readonly nodeVersionCache = new Map<string, { version: string; expiresAt: number }>();
 
   constructor(private readonly client: ProxmoxClient) {}
 
-  private async readVmStorages(vm: VmInfo): Promise<{ ok: boolean; storages: string[] }> {
+  private async readVmStorages(vm: VmInfo): Promise<VmStorageReadResult> {
     const cached = this.vmStorageCache.get(vm.vmid);
     if (cached && cached.node === vm.node && cached.expiresAt > Date.now()) {
-      return { ok: cached.ok, storages: [...cached.storages] };
+      return {
+        ok: cached.ok,
+        storages: [...cached.storages],
+        attachments: cached.attachments.map((item) => ({ ...item })),
+      };
     }
     const inFlight = this.vmStorageInflight.get(vm.vmid);
     if (inFlight && inFlight.node === vm.node) return inFlight.promise;
 
-    const promise = (async (): Promise<{ ok: boolean; storages: string[] }> => {
+    const promise = (async (): Promise<VmStorageReadResult> => {
       try {
+        const guestType = vm.type === 'lxc' ? 'lxc' : 'qemu';
         const config = obj(
-          await this.client.get<unknown>(`/nodes/${enc(vm.node)}/qemu/${vm.vmid}/config`, { current: 1 }),
+          await this.client.get<unknown>(`/nodes/${enc(vm.node)}/${guestType}/${vm.vmid}/config`, { current: 1 }),
         );
-        const storages = storagesForVm({ disks: parseQemuDisks(config), media: parseQemuMedia(config) });
+        const disks = guestType === 'lxc' ? parseLxcDisks(config) : parseQemuDisks(config);
+        const media = guestType === 'lxc' ? [] : parseQemuMedia(config);
+        const attachments = storageAttachmentsFor(disks, media);
+        const storages = storagesFromAttachments(attachments);
         this.vmStorageCache.set(vm.vmid, {
           node: vm.node,
           expiresAt: Date.now() + VM_STORAGE_CACHE_MS,
           ok: true,
           storages,
+          attachments,
           warnedAt: 0,
         });
-        return { ok: true, storages: [...storages] };
+        return {
+          ok: true,
+          storages: [...storages],
+          attachments: attachments.map((item) => ({ ...item })),
+        };
       } catch (error) {
         const message = errorMessage(error);
         const previous = this.vmStorageCache.get(vm.vmid);
@@ -235,14 +259,15 @@ export class ProxmoxEngine implements StorageEngine {
           expiresAt: Date.now() + VM_STORAGE_CACHE_MS,
           ok: false,
           storages: [],
+          attachments: [],
           warnedAt: recentlyWarned && previous ? previous.warnedAt : Date.now(),
         });
         if (!recentlyWarned) {
           console.warn(
-            `Dashmox could not read storage devices for VM ${vm.vmid} (${vm.name}) on node ${vm.node}: ${message}`,
+            `Dashmox could not read storage devices for guest ${vm.vmid} (${vm.name}) on node ${vm.node}: ${message}`,
           );
         }
-        return { ok: false, storages: [] };
+        return { ok: false, storages: [], attachments: [] };
       }
     })();
 
@@ -328,6 +353,7 @@ export class ProxmoxEngine implements StorageEngine {
         template: asBool(resource.template),
         storages: [],
         storagesKnown: false,
+        storageAttachments: null,
       });
     }
     vms.sort((a, b) => a.vmid - b.vmid);
@@ -424,20 +450,20 @@ export class ProxmoxEngine implements StorageEngine {
       if (failures === results.length) throw firstError;
     }
 
-    // Read guest configs so group filters and VM details know which storage devices each VM uses.
-    // VMs on a node whose storage list failed stay unknown: storage sharing cannot be checked without it.
+    // Read guest configs so the Storage page can list the guests on each storage device and group
+    // filters know which storage devices each QEMU VM uses. Guests on a node whose storage list failed
+    // stay unknown: storage sharing cannot be checked without it.
     const storageReadyNodes = new Set(Object.keys(entriesByNode));
     const configTargets = vms.filter(
-      (vm) =>
-        vm.type === 'qemu' &&
-        !vm.template &&
-        vm.node !== '' &&
-        storageReadyNodes.has(vm.node),
+      (vm) => (vm.type === 'qemu' || vm.type === 'lxc') && vm.node !== '' && storageReadyNodes.has(vm.node),
     );
     await mapWithLimit(configTargets, 8, async (vm) => {
       const storageInfo = await this.readVmStorages(vm);
-      vm.storages = storageInfo.ok ? storageInfo.storages : [];
-      vm.storagesKnown = storageInfo.ok;
+      vm.storageAttachments = storageInfo.ok ? storageInfo.attachments : null;
+      if (vm.type === 'qemu' && !vm.template) {
+        vm.storages = storageInfo.ok ? storageInfo.storages : [];
+        vm.storagesKnown = storageInfo.ok;
+      }
     });
 
     return {

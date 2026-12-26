@@ -1,8 +1,10 @@
-import { ArrowLeftRight, HardDrive, Info } from 'lucide-react';
-import type { Overview } from '../../shared/types';
-import { formatBytes, formatPercent, storageTypeLabel } from '../lib/format';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeftRight, HardDrive, Info, Server } from 'lucide-react';
+import type { Overview, VmInfo } from '../../shared/types';
+import { formatBytes, formatPercent, pluralize, storageTypeLabel } from '../lib/format';
 import { Meter, usageTone } from '../components/Meter';
 import { SnapshotsPanel } from '../components/SnapshotsPanel';
+import { StorageVmsPanel } from '../components/StorageVmsPanel';
 import type { ToastKind } from '../components/Toasts';
 
 interface StoragePageProps {
@@ -17,6 +19,58 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
   const total = storages.reduce((sum, storage) => sum + storage.total, 0);
   const used = storages.reduce((sum, storage) => sum + storage.used, 0);
   const free = storages.reduce((sum, storage) => sum + storage.avail, 0);
+
+  const [selectedStorage, setSelectedStorage] = useState<string | null>(null);
+  const previousSelectionRef = useRef<string | null>(null);
+  const vmsPanelRef = useRef<HTMLElement | null>(null);
+  const vmsTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const cardButtonsRef = useRef(new Map<string, HTMLButtonElement>());
+
+  const guestsByStorage = useMemo(() => {
+    const map = new Map<string, VmInfo[]>();
+    for (const vm of overview.vms) {
+      if (!vm.storageAttachments) continue;
+      for (const name of new Set(vm.storageAttachments.map((item) => item.storage))) {
+        const list = map.get(name);
+        if (list) list.push(vm);
+        else map.set(name, [vm]);
+      }
+    }
+    for (const list of map.values()) list.sort((a, b) => a.vmid - b.vmid);
+    return map;
+  }, [overview.vms]);
+
+  const unreadGuests = useMemo(
+    () =>
+      overview.vms
+        .filter((vm) => vm.storageAttachments === null)
+        .sort((a, b) => a.vmid - b.vmid),
+    [overview.vms],
+  );
+
+  const selected = selectedStorage
+    ? storages.find((storage) => storage.storage === selectedStorage) ?? null
+    : null;
+
+  // Close the guest panel when a refresh removes the selected storage device.
+  useEffect(() => {
+    if (selectedStorage && !overview.storages.some((storage) => storage.storage === selectedStorage)) {
+      setSelectedStorage(null);
+    }
+  }, [overview.storages, selectedStorage]);
+
+  // Bring the guest panel into view and move focus to its heading. Closing returns focus to the card button.
+  useEffect(() => {
+    const previous = previousSelectionRef.current;
+    previousSelectionRef.current = selectedStorage;
+    if (selectedStorage) {
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      vmsPanelRef.current?.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+      vmsTitleRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    if (previous) cardButtonsRef.current.get(previous)?.focus();
+  }, [selectedStorage]);
 
   return (
     <div className="page-stack">
@@ -49,10 +103,14 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
         <div className="storage-grid">
           {storages.map((storage) => {
             const activeNodes = storage.nodes.filter((node) => node.active && node.enabled).length;
+            const isSelected = selectedStorage === storage.storage;
+            const guestCount = guestsByStorage.get(storage.storage)?.length ?? 0;
             return (
               <article
                 key={storage.storage}
-                className={`storage-card ${storage.usedFraction >= 0.85 ? 'is-hot' : ''}`}
+                className={`storage-card ${storage.usedFraction >= 0.85 ? 'is-hot' : ''} ${
+                  isSelected ? 'is-selected' : ''
+                }`}
               >
                 <header className="storage-card__head">
                   <span className="storage-card__icon">
@@ -141,10 +199,40 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
                     </div>
                   )}
                 </div>
+
+                <button
+                  type="button"
+                  className="storage-card__vms"
+                  ref={(node) => {
+                    if (node) cardButtonsRef.current.set(storage.storage, node);
+                    else cardButtonsRef.current.delete(storage.storage);
+                  }}
+                  aria-expanded={isSelected}
+                  aria-controls={isSelected ? 'storage-vms-panel' : undefined}
+                  aria-label={`${isSelected ? 'Hide' : 'View'} ${pluralize(guestCount, 'guest')} using ${storage.storage}`}
+                  onClick={() => setSelectedStorage(isSelected ? null : storage.storage)}
+                >
+                  <span className="storage-card__vms-label">
+                    <Server size={14} />
+                    {isSelected ? 'Hide guests' : 'View guests'}
+                  </span>
+                  <span className="count-badge">{pluralize(guestCount, 'guest')}</span>
+                </button>
               </article>
             );
           })}
         </div>
+      )}
+
+      {selected && (
+        <StorageVmsPanel
+          storage={selected}
+          guests={guestsByStorage.get(selected.storage) ?? []}
+          unreadGuests={unreadGuests}
+          panelRef={vmsPanelRef}
+          titleRef={vmsTitleRef}
+          onClose={() => setSelectedStorage(null)}
+        />
       )}
 
       <SnapshotsPanel nodes={overview.nodes} onSnapshotsDeleted={onSnapshotsDeleted} notify={notify} />

@@ -121,6 +121,9 @@
   .topbar {
     position: static;
   }
+  .storage-vms-panel {
+    scroll-margin-top: 12px;
+  }
   .hero {
     padding: 26px 28px;
     min-height: 0;
@@ -422,6 +425,22 @@
   }
   .snapshot-notice {
     margin: 0 16px 12px;
+  }
+  .storage-vms-panel .vm-toolbar__controls {
+    width: auto;
+    margin-left: auto;
+  }
+  .storage-vms-meta {
+    margin: -4px 16px 12px;
+  }
+  .storage-vms-notice {
+    margin: 0 16px 12px;
+  }
+  .storage-vms-panel .mini-empty {
+    margin: 0 16px 18px;
+  }
+  .storage-vms-scope {
+    padding: 12px 16px 14px;
   }
   .delete-list--snapshots li {
     flex-direction: column;

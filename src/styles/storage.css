@@ -34,6 +34,13 @@
 .storage-card.is-hot {
   border-color: color-mix(in srgb, var(--warn) 34%, var(--border));
 }
+.storage-card.is-selected {
+  border-color: var(--accent-line);
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent) 8%);
+  box-shadow:
+    0 0 0 1px var(--accent-line),
+    var(--shadow-card);
+}
 .storage-card__head {
   position: relative;
   z-index: 1;
@@ -143,6 +150,129 @@
   color: var(--text-2);
   font-family: var(--font-mono);
   font-size: 10px;
+  line-height: 1.5;
+}
+.storage-card__vms {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 13px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.storage-card__vms:hover {
+  color: var(--text);
+}
+.storage-card__vms:hover .count-badge {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.storage-card__vms:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
+  border-radius: 6px;
+}
+.storage-card__vms-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.storage-card__vms-label svg {
+  flex: none;
+  color: var(--accent-text);
+}
+.storage-card.is-selected .storage-card__vms {
+  color: var(--accent-text);
+}
+.storage-card.is-selected .storage-card__vms .count-badge {
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+/* ---------- VMs on a selected storage ---------- */
+.storage-vms-panel {
+  scroll-margin-top: 86px;
+}
+.storage-vms-panel .vm-toolbar h3:focus {
+  outline: none;
+}
+.storage-vms-meta {
+  margin: -6px 24px 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.storage-vms-notice {
+  margin: 0 24px 14px;
+}
+.storage-vms-notice > div > span {
+  display: block;
+}
+.storage-vms-notice details {
+  margin-top: 5px;
+}
+.storage-vms-notice summary {
+  color: var(--text-2);
+  font-weight: 500;
+  cursor: pointer;
+}
+.storage-vms-notice details ul {
+  margin-top: 4px;
+}
+.storage-vms-panel .mini-empty {
+  margin: 0 24px 24px;
+}
+.storage-vm-table {
+  min-width: 980px;
+}
+.storage-attach-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 150px;
+}
+.storage-attach {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.storage-attach code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+}
+.storage-attach b {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+.storage-vms-scope {
+  margin: 0;
+  padding: 12px 24px 16px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 11.5px;
   line-height: 1.5;
 }
 

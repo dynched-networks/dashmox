@@ -14,6 +14,7 @@ import type {
   VmDiskFact,
   VmMediaFact,
   VmMediaKind,
+  VmStorageAttachment,
 } from '../shared/types.js';
 import {
   MIGRATION_CONCURRENCY_ERROR,
@@ -25,6 +26,7 @@ import { formatBytes } from './util.js';
 
 const ALLOWED_FORMATS: DiskFormat[] = ['auto', 'raw', 'qcow2', 'vmdk'];
 const ATTACHED_DISK_KEY = /^(?:ide|sata|scsi|virtio|efidisk|tpmstate)\d+$/;
+const LXC_DISK_KEY = /^(?:rootfs|mp\d+)$/;
 const UNUSED_DISK_KEY = /^unused\d+$/;
 const STORAGE_OR_NODE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const SIZE_UNITS: Record<string, number> = {
@@ -145,10 +147,10 @@ interface ParsedConfigVolume {
   volumePath: string;
 }
 
-function parseConfigVolumes(config: Record<string, unknown>): ParsedConfigVolume[] {
+function parseConfigVolumes(config: Record<string, unknown>, includeLxcDisks = false): ParsedConfigVolume[] {
   const volumes: ParsedConfigVolume[] = [];
   for (const [key, rawValue] of Object.entries(config)) {
-    const attached = ATTACHED_DISK_KEY.test(key);
+    const attached = ATTACHED_DISK_KEY.test(key) || (includeLxcDisks && LXC_DISK_KEY.test(key));
     const unused = UNUSED_DISK_KEY.test(key);
     if ((!attached && !unused) || typeof rawValue !== 'string') continue;
 
@@ -197,15 +199,11 @@ function mediaKindOf(volume: ParsedConfigVolume): VmMediaKind | null {
   return isCdrom ? 'volume' : null;
 }
 
-/**
- * Extract movable disk volumes from a QEMU VM config.
- * CD-ROMs, cloud-init drives and host passthrough entries are left alone.
- */
-export function parseQemuDisks(config: Record<string, unknown>): VmDiskFact[] {
+function parseConfigDisks(config: Record<string, unknown>, includeLxcDisks: boolean): VmDiskFact[] {
   const disks: Array<VmDiskFact & { order: number }> = [];
   let order = 0;
 
-  for (const volume of parseConfigVolumes(config)) {
+  for (const volume of parseConfigVolumes(config, includeLxcDisks)) {
     if (volume.options.media?.toLowerCase() === 'cdrom') continue;
     if (isHostDeviceVolume(volume)) continue;
     if (!volume.sourceStorage) continue;
@@ -233,19 +231,62 @@ export function parseQemuDisks(config: Record<string, unknown>): VmDiskFact[] {
 }
 
 /**
+ * Extract movable disk volumes from a QEMU VM config.
+ * CD-ROMs, cloud-init drives and host passthrough entries are left alone.
+ */
+export function parseQemuDisks(config: Record<string, unknown>): VmDiskFact[] {
+  return parseConfigDisks(config, false);
+}
+
+/**
+ * Extract disk volumes from an LXC container config: rootfs, mount points,
+ * and unused volumes.
+ */
+export function parseLxcDisks(config: Record<string, unknown>): VmDiskFact[] {
+  return parseConfigDisks(config, true);
+}
+
+/** Lists disks and attached media with their storage device. Host devices have no cluster storage. */
+export function storageAttachmentsFor(disks: VmDiskFact[], media: VmMediaFact[] = []): VmStorageAttachment[] {
+  const attachments: VmStorageAttachment[] = [];
+  for (const disk of disks) {
+    attachments.push({
+      storage: disk.sourceStorage,
+      key: disk.key,
+      volid: disk.volid,
+      sizeBytes: disk.sizeBytes,
+      unused: disk.unused,
+      kind: 'disk',
+    });
+  }
+  for (const item of media) {
+    if (!item.storage || item.kind === 'host') continue;
+    attachments.push({
+      storage: item.storage,
+      key: item.key,
+      volid: item.volid,
+      sizeBytes: 0,
+      unused: false,
+      kind: item.kind,
+    });
+  }
+  return attachments;
+}
+
+/** Sorted, unique storage IDs from attachment facts. */
+export function storagesFromAttachments(attachments: VmStorageAttachment[]): string[] {
+  return [...new Set(attachments.map((item) => item.storage))].sort((a, b) => a.localeCompare(b));
+}
+
+/**
  * Storage IDs that hold a VM's disks (including unused disks) and attached media.
  * Host devices are skipped because they are not backed by cluster storage.
  */
 export function storagesForVm(fact: {
-  disks: Array<{ sourceStorage: string }>;
-  media?: Array<{ storage: string | null }>;
+  disks: VmDiskFact[];
+  media?: VmMediaFact[];
 }): string[] {
-  const names = new Set<string>();
-  for (const disk of fact.disks) names.add(disk.sourceStorage);
-  for (const item of fact.media ?? []) {
-    if (item.storage) names.add(item.storage);
-  }
-  return [...names].sort((a, b) => a.localeCompare(b));
+  return storagesFromAttachments(storageAttachmentsFor(fact.disks, fact.media));
 }
 
 /**

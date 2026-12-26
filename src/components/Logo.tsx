@@ -30,7 +30,7 @@ export function LogoMark({ size = 42 }: { size?: number }) {
       viewBox="0 0 64 64"
       fill="none"
       role="img"
-      aria-label="Dashmox: Dynched Networks for Proxmox VE"
+      aria-label="Dashmox"
       className="logo-mark"
     >
       <defs>

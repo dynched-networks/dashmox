@@ -1355,25 +1355,6 @@ html[data-theme='dark'] .segmented button.is-active {
 .boot-name {
   font-size: 34px;
 }
-.boot-cobrand {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-top: -3px;
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.boot-cobrand__x {
-  color: #e57000;
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0;
-  line-height: 1;
-}
 .boot-card p {
   margin: 0;
   color: var(--muted);

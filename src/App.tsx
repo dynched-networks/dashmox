@@ -42,11 +42,6 @@ function BootScreen() {
         <span className="brand__name boot-name">
           dashmox<span>.</span>
         </span>
-        <span className="boot-cobrand">
-          <span>Dynched Networks</span>
-          <span className="boot-cobrand__x">×</span>
-          <span>Proxmox VE</span>
-        </span>
         <p>Reading cluster state…</p>
         <div className="boot-bars" aria-hidden="true">
           <span />

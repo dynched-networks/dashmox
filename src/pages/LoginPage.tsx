@@ -50,11 +50,6 @@ export function LoginPage({ notice, onSignedIn }: LoginPageProps) {
               <span className="brand__name login-brand__name">
                 dashmox<span>.</span>
               </span>
-              <span className="boot-cobrand login-brand__sub">
-                <span>Dynched Networks</span>
-                <span className="boot-cobrand__x">×</span>
-                <span>Proxmox VE</span>
-              </span>
             </div>
           </div>
         </div>

@@ -38,10 +38,6 @@ export function Sidebar({
           <span className="brand__name">
             dashmox<span>.</span>
           </span>
-          <span className="brand__sub brand__sub--cobrand">
-            <span>Dynched Networks</span>
-            <span>× Proxmox VE</span>
-          </span>
         </span>
       </button>
 

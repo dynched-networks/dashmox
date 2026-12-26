@@ -44,11 +44,6 @@
 .login-brand__name {
   font-size: 28px;
 }
-.login-brand__sub {
-  margin-top: 0;
-  flex-wrap: wrap;
-  row-gap: 3px;
-}
 
 .login-card__body {
   display: flex;
@@ -171,11 +166,6 @@
   }
   .login-brand__name {
     font-size: 24px;
-  }
-  .login-brand__sub {
-    gap: 5px;
-    font-size: 8px;
-    letter-spacing: 0.08em;
   }
   .login-card__body {
     padding: 20px 20px 22px;

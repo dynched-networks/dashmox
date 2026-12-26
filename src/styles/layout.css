@@ -43,24 +43,6 @@
   gap: 3px;
   min-width: 0;
 }
-.brand__sub {
-  font-family: var(--font-mono);
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.brand__sub--cobrand {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 9px;
-  letter-spacing: 0.11em;
-  line-height: 1.25;
-  white-space: nowrap;
-}
-
 .sidebar__label {
   margin: 34px 10px 10px;
   font-family: var(--font-mono);

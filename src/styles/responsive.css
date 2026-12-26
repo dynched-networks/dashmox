@@ -318,16 +318,6 @@
   .brand__name {
     font-size: 21px;
   }
-  .brand__sub {
-    display: none;
-  }
-  .brand__sub--cobrand {
-    display: flex;
-    flex-direction: row;
-    gap: 4px;
-    font-size: 8px;
-    letter-spacing: 0.05em;
-  }
   .hero {
     padding: 22px 20px;
     border-radius: 20px;

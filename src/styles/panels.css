@@ -3,8 +3,10 @@
    ========================================================================== */
 
 .modal-surface.group-editor {
-  width: min(680px, 100%);
+  width: min(1040px, 100%);
   padding: 0;
+  /* Shared height limit for the VM checklist and the filter builder. */
+  --editor-list-max: clamp(228px, calc(var(--ui-screen-dh) - 548px), 600px);
 }
 .group-editor .panel-head {
   display: flex;
@@ -23,7 +25,7 @@
 }
 .group-editor .panel-head p,
 .customize .panel-head p {
-  max-width: 520px;
+  max-width: 620px;
   margin: 0;
   color: var(--muted);
   font-size: 12px;
@@ -39,8 +41,8 @@
 .group-editor__body {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 18px 26px 10px;
+  gap: 12px;
+  padding: 14px 26px 8px;
   overflow-y: auto;
 }
 .form-row {
@@ -90,7 +92,8 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 228px;
+  /* Grow with the window so large displays show the whole list without a tiny inner scroll. */
+  max-height: var(--editor-list-max);
   padding: 4px;
   border-radius: 13px;
   border: 1px solid var(--border);
@@ -100,6 +103,29 @@
 .vm-checklist .mini-empty {
   padding: 18px 12px;
   border: none;
+}
+/* Filter mode: filters on the left, the filtered VM list on the right, so both stay in view on wide screens. */
+.group-editor__picker-layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 0.9fr) minmax(0, 1.1fr);
+  align-items: start;
+  gap: 14px;
+}
+.group-editor__filters {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.group-editor__filters .filter-builder {
+  max-height: var(--editor-list-max);
+  overflow-y: auto;
+}
+.group-editor__picker {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
 }
 .check-row .vm-cell__name {
   display: flex;

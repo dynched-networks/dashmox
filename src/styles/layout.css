@@ -326,11 +326,11 @@
 }
 
 /* ---------- Page scaffolding ---------- */
+/* No width cap: on large displays the pages use the full main column. Side padding grows slowly with the window. */
 .page {
   width: 100%;
-  max-width: 1520px;
   margin: 0 auto;
-  padding: 26px 36px 56px;
+  padding: 26px clamp(24px, 2vw, 56px) 56px;
   animation: dm-page-in 0.34s var(--ease) both;
 }
 .page-stack {

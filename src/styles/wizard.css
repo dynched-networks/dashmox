@@ -3,9 +3,9 @@
    ========================================================================== */
 
 .modal-surface.wizard {
-  width: min(1180px, 100%);
-  height: min(820px, calc(var(--ui-screen-h) - 48px));
-  height: min(820px, calc(var(--ui-screen-dh) - 48px));
+  width: min(1760px, 100%);
+  height: min(1040px, calc(var(--ui-screen-h) - 48px));
+  height: min(1040px, calc(var(--ui-screen-dh) - 48px));
   max-height: calc(var(--ui-screen-h) - 48px);
   max-height: calc(var(--ui-screen-dh) - 48px);
   padding: 0;
@@ -347,15 +347,24 @@ html[data-theme='dark'] .wizard-kind button.is-active {
 }
 
 /* Source picker */
+/* The VM source list fits its rows, and shrinks to scroll inside the step when space runs short. */
+.wizard-block--vms {
+  flex: 0 1 auto;
+  min-height: 236px;
+}
+.wizard-block--vms.is-empty {
+  min-height: 0;
+}
 .wizard-block > .search-box {
   width: 100%;
   margin-bottom: 0;
 }
 .pick-list {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: 2px;
-  max-height: 300px;
+  min-height: 0;
   padding: 4px;
   border-radius: 14px;
   border: 1px solid var(--border);
@@ -392,7 +401,7 @@ html[data-theme='dark'] .wizard-kind button.is-active {
 /* Target grid */
 .target-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 10px;
 }
 .target-card {
@@ -654,9 +663,9 @@ html[data-theme='dark'] .wizard-kind button.is-active {
   white-space: nowrap;
 }
 .plan-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr));
+  gap: 12px;
 }
 .plan-vm {
   border-radius: 14px;

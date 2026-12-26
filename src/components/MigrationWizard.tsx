@@ -721,7 +721,7 @@ export function MigrationWizard({
                   </div>
                 )}
 
-                <div className="wizard-block">
+                <div className={`wizard-block wizard-block--vms ${visibleVms.length === 0 ? 'is-empty' : ''}`}>
                   <div className="wizard-block__head">
                     <h3>
                       <Server size={15} />

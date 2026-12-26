@@ -230,6 +230,33 @@ export function GroupEditor({
     </span>
   );
 
+  const checklist = (
+    <div className="vm-checklist" role="group" aria-label={mode === 'filter' ? 'Filtered VMs' : 'VMs'}>
+      {shown.length === 0 ? (
+        <div className="mini-empty">
+          {mode === 'filter'
+            ? 'No VMs match these filters. Change or clear the filters.'
+            : 'No VMs match this search.'}
+        </div>
+      ) : (
+        shown.map((vm) => {
+          const checked = selected.has(vm.vmid);
+          return (
+            <label key={vm.vmid} className={`check-row ${checked ? 'is-checked' : ''}`}>
+              <input type="checkbox" checked={checked} onChange={() => toggleVm(vm.vmid)} />
+              <span className="check-box">
+                <Check size={13} />
+              </span>
+              {vmRowCopy(vm)}
+              <span className="node-chip">{vm.node}</span>
+              <StatusPill status={vm.status} />
+            </label>
+          );
+        })
+      )}
+    </div>
+  );
+
   return (
     <Modal open={open} onClose={onClose} className="group-editor" label={group ? 'Edit workload group' : 'New workload group'}>
       <header className="panel-head">
@@ -337,239 +364,220 @@ export function GroupEditor({
               </p>
             </div>
 
-            {mode === 'filter' && (
-              <>
-                <div className="filter-builder">
-                  <div className="filter-rule">
-                    <div className="filter-rule__head">
-                      <span className="filter-rule__title">Storage in use</span>
-                      <select
-                        className="select"
-                        aria-label="Storage match mode"
-                        value={filter.storageMode}
-                        onChange={(event) => setFilterField('storageMode', event.target.value as GroupFilterStorageMode)}
-                      >
-                        {STORAGE_MODE_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
+            {mode === 'filter' ? (
+              <div className="group-editor__picker-layout">
+                <div className="group-editor__filters">
+                  <div className="filter-builder">
+                    <div className="filter-rule">
+                      <div className="filter-rule__head">
+                        <span className="filter-rule__title">Storage in use</span>
+                        <select
+                          className="select"
+                          aria-label="Storage match mode"
+                          value={filter.storageMode}
+                          onChange={(event) => setFilterField('storageMode', event.target.value as GroupFilterStorageMode)}
+                        >
+                          {STORAGE_MODE_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="filter-chips" role="group" aria-label="Storage devices in use">
+                        {storageOptions.length === 0 ? (
+                          <span className="filter-rule__note">No storage reported.</span>
+                        ) : (
+                          storageOptions.map((storage) => {
+                            const active = filter.storages.includes(storage.name);
+                            const sharingLabel =
+                              storage.shared === true ? 'shared' : storage.shared === false ? 'local' : 'unknown';
+                            return (
+                              <button
+                                key={storage.name}
+                                type="button"
+                                className={`filter-chip ${active ? 'is-active' : ''}`}
+                                onClick={() => toggleFilterValue('storages', storage.name)}
+                                aria-pressed={active}
+                                title={`${storage.name}: ${sharingLabel} storage`}
+                              >
+                                {storage.name}
+                                <small>{sharingLabel}</small>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                      <p className="field-hint">
+                        Matches the storage devices that hold the VM&apos;s disks (including unused disks), ISOs, or cloud-init disks
+                        from current cluster data.
+                      </p>
                     </div>
-                    <div className="filter-chips" role="group" aria-label="Storage devices in use">
-                      {storageOptions.length === 0 ? (
-                        <span className="filter-rule__note">No storage reported.</span>
-                      ) : (
-                        storageOptions.map((storage) => {
-                          const active = filter.storages.includes(storage.name);
-                          const sharingLabel =
-                            storage.shared === true ? 'shared' : storage.shared === false ? 'local' : 'unknown';
+
+                    <div className="filter-rule">
+                      <div className="filter-rule__head">
+                        <span className="filter-rule__title">Storage sharing</span>
+                        <select
+                          className="select"
+                          aria-label="Storage sharing rule"
+                          value={filter.storageScope}
+                          onChange={(event) => setFilterField('storageScope', event.target.value as GroupFilterStorageScope)}
+                        >
+                          {STORAGE_SCOPE_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <p className="field-hint">
+                        Shared storage only keeps VMs whose disks and attached media all use shared storage. Node-local matches VMs
+                        with at least one node-local storage.
+                      </p>
+                    </div>
+
+                    <div className="filter-rule">
+                      <div className="filter-rule__head">
+                        <span className="filter-rule__title">Node</span>
+                        <span className="filter-rule__note">
+                          {filter.nodes.length > 0 ? `${filter.nodes.length} selected` : 'Any node'}
+                        </span>
+                      </div>
+                      <div className="filter-chips" role="group" aria-label="Filter by node">
+                        {nodeOptions.map((node) => {
+                          const active = filter.nodes.includes(node);
                           return (
                             <button
-                              key={storage.name}
+                              key={node}
                               type="button"
                               className={`filter-chip ${active ? 'is-active' : ''}`}
-                              onClick={() => toggleFilterValue('storages', storage.name)}
+                              onClick={() => toggleFilterValue('nodes', node)}
                               aria-pressed={active}
-                              title={`${storage.name}: ${sharingLabel} storage`}
                             >
-                              {storage.name}
-                              <small>{sharingLabel}</small>
+                              {node}
                             </button>
                           );
-                        })
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="filter-rule">
+                      <div className="filter-rule__head">
+                        <span className="filter-rule__title">Power state</span>
+                        <select
+                          className="select"
+                          aria-label="Power state rule"
+                          value={filter.status}
+                          onChange={(event) => setFilterField('status', event.target.value as GroupFilterStatus)}
+                        >
+                          {STATUS_OPTIONS.map((option) => (
+                            <option key={option.value} value={option.value}>
+                              {option.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {tagOptions.length > 0 && (
+                      <div className="filter-rule">
+                        <div className="filter-rule__head">
+                          <span className="filter-rule__title">Tags</span>
+                          <span className="filter-rule__note">
+                            {filter.tags.length > 0 ? `${filter.tags.length} selected · match any` : 'Any tag'}
+                          </span>
+                        </div>
+                        <div className="filter-chips" role="group" aria-label="Filter by tag">
+                          {tagOptions.map((tag) => {
+                            const active = filter.tags.includes(tag);
+                            return (
+                              <button
+                                key={tag}
+                                type="button"
+                                className={`filter-chip ${active ? 'is-active' : ''}`}
+                                onClick={() => toggleFilterValue('tags', tag)}
+                                aria-pressed={active}
+                              >
+                                {tag}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {poolOptions.length > 0 && (
+                      <div className="filter-rule">
+                        <div className="filter-rule__head">
+                          <span className="filter-rule__title">Pool</span>
+                          <span className="filter-rule__note">
+                            {filter.pools.length > 0 ? `${filter.pools.length} selected · match any` : 'Any pool'}
+                          </span>
+                        </div>
+                        <div className="filter-chips" role="group" aria-label="Filter by pool">
+                          {poolOptions.map((pool) => {
+                            const active = filter.pools.includes(pool);
+                            return (
+                              <button
+                                key={pool}
+                                type="button"
+                                className={`filter-chip ${active ? 'is-active' : ''}`}
+                                onClick={() => toggleFilterValue('pools', pool)}
+                                aria-pressed={active}
+                              >
+                                {pool}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {!filterActive && (
+                    <p className="filter-empty-note">
+                      <Info size={13} />
+                      <span>No filters yet. All VMs are shown. Add rules to narrow the list, then tick the VMs to add.</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="group-editor__picker">
+                  <div className="group-editor__vms-head filter-preview__head">
+                    <label>
+                      Filtered VMs{' '}
+                      <span className="count-badge">
+                        {matched.length} of {selectable.length} match
+                      </span>
+                    </label>
+                    <div className="filter-preview__actions">
+                      {hiddenSelected > 0 && (
+                        <span className="filter-rule__note">{hiddenSelected} selected not shown</span>
+                      )}
+                      {filterActive && (
+                        <button type="button" className="text-link" onClick={clearFilter}>
+                          Clear filters
+                        </button>
                       )}
                     </div>
-                    <p className="field-hint">
-                      Matches the storage devices that hold the VM&apos;s disks (including unused disks), ISOs, or cloud-init disks
-                      from current cluster data.
-                    </p>
                   </div>
-
-                  <div className="filter-rule">
-                    <div className="filter-rule__head">
-                      <span className="filter-rule__title">Storage sharing</span>
-                      <select
-                        className="select"
-                        aria-label="Storage sharing rule"
-                        value={filter.storageScope}
-                        onChange={(event) => setFilterField('storageScope', event.target.value as GroupFilterStorageScope)}
-                      >
-                        {STORAGE_SCOPE_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <p className="field-hint">
-                      Shared storage only keeps VMs whose disks and attached media all use shared storage. Node-local matches VMs
-                      with at least one node-local storage.
-                    </p>
-                  </div>
-
-                  <div className="filter-rule">
-                    <div className="filter-rule__head">
-                      <span className="filter-rule__title">Node</span>
-                      <span className="filter-rule__note">
-                        {filter.nodes.length > 0 ? `${filter.nodes.length} selected` : 'Any node'}
-                      </span>
-                    </div>
-                    <div className="filter-chips" role="group" aria-label="Filter by node">
-                      {nodeOptions.map((node) => {
-                        const active = filter.nodes.includes(node);
-                        return (
-                          <button
-                            key={node}
-                            type="button"
-                            className={`filter-chip ${active ? 'is-active' : ''}`}
-                            onClick={() => toggleFilterValue('nodes', node)}
-                            aria-pressed={active}
-                          >
-                            {node}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="filter-rule">
-                    <div className="filter-rule__head">
-                      <span className="filter-rule__title">Power state</span>
-                      <select
-                        className="select"
-                        aria-label="Power state rule"
-                        value={filter.status}
-                        onChange={(event) => setFilterField('status', event.target.value as GroupFilterStatus)}
-                      >
-                        {STATUS_OPTIONS.map((option) => (
-                          <option key={option.value} value={option.value}>
-                            {option.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  {tagOptions.length > 0 && (
-                    <div className="filter-rule">
-                      <div className="filter-rule__head">
-                        <span className="filter-rule__title">Tags</span>
-                        <span className="filter-rule__note">
-                          {filter.tags.length > 0 ? `${filter.tags.length} selected · match any` : 'Any tag'}
-                        </span>
-                      </div>
-                      <div className="filter-chips" role="group" aria-label="Filter by tag">
-                        {tagOptions.map((tag) => {
-                          const active = filter.tags.includes(tag);
-                          return (
-                            <button
-                              key={tag}
-                              type="button"
-                              className={`filter-chip ${active ? 'is-active' : ''}`}
-                              onClick={() => toggleFilterValue('tags', tag)}
-                              aria-pressed={active}
-                            >
-                              {tag}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {poolOptions.length > 0 && (
-                    <div className="filter-rule">
-                      <div className="filter-rule__head">
-                        <span className="filter-rule__title">Pool</span>
-                        <span className="filter-rule__note">
-                          {filter.pools.length > 0 ? `${filter.pools.length} selected · match any` : 'Any pool'}
-                        </span>
-                      </div>
-                      <div className="filter-chips" role="group" aria-label="Filter by pool">
-                        {poolOptions.map((pool) => {
-                          const active = filter.pools.includes(pool);
-                          return (
-                            <button
-                              key={pool}
-                              type="button"
-                              className={`filter-chip ${active ? 'is-active' : ''}`}
-                              onClick={() => toggleFilterValue('pools', pool)}
-                              aria-pressed={active}
-                            >
-                              {pool}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
+                  {checklist}
                 </div>
-
-                {!filterActive && (
-                  <p className="filter-empty-note">
-                    <Info size={13} />
-                    <span>No filters yet. All VMs are shown. Add rules to narrow the list, then tick the VMs to add.</span>
-                  </p>
-                )}
-
-                <div className="group-editor__vms-head filter-preview__head">
-                  <label>
-                    Filtered VMs{' '}
-                    <span className="count-badge">
-                      {matched.length} of {selectable.length} match
-                    </span>
-                  </label>
-                  <div className="filter-preview__actions">
-                    {hiddenSelected > 0 && (
-                      <span className="filter-rule__note">{hiddenSelected} selected not shown</span>
-                    )}
-                    {filterActive && (
-                      <button type="button" className="text-link" onClick={clearFilter}>
-                        Clear filters
-                      </button>
-                    )}
-                  </div>
+              </div>
+            ) : (
+              <>
+                <div className="search-box search-box--sm">
+                  <Search size={15} />
+                  <input
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                    placeholder="Search by name, ID, node, or tag"
+                    aria-label="Search VMs"
+                  />
                 </div>
+                {checklist}
               </>
             )}
-
-            {mode === 'manual' && (
-              <div className="search-box search-box--sm">
-                <Search size={15} />
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search by name, ID, node, or tag"
-                  aria-label="Search VMs"
-                />
-              </div>
-            )}
-
-            <div className="vm-checklist" role="group" aria-label={mode === 'filter' ? 'Filtered VMs' : 'VMs'}>
-              {shown.length === 0 ? (
-                <div className="mini-empty">
-                  {mode === 'filter'
-                    ? 'No VMs match these filters. Change or clear the filters.'
-                    : 'No VMs match this search.'}
-                </div>
-              ) : (
-                shown.map((vm) => {
-                  const checked = selected.has(vm.vmid);
-                  return (
-                    <label key={vm.vmid} className={`check-row ${checked ? 'is-checked' : ''}`}>
-                      <input type="checkbox" checked={checked} onChange={() => toggleVm(vm.vmid)} />
-                      <span className="check-box">
-                        <Check size={13} />
-                      </span>
-                      {vmRowCopy(vm)}
-                      <span className="node-chip">{vm.node}</span>
-                      <StatusPill status={vm.status} />
-                    </label>
-                  );
-                })
-              )}
-            </div>
 
             <p className="field-hint">Containers and templates are hidden: migrations only support QEMU virtual machines.</p>
           </div>

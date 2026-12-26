@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeftRight, HardDrive } from 'lucide-react';
+import { ArrowLeftRight, HardDrive } from 'lucide-react';
 import type { StorageInfo, VmInfo, VmStorageAttachment } from '../../shared/types';
 import { formatBytes, pluralize } from '../lib/format';
 import { Meter, usageTone } from './Meter';
@@ -7,7 +7,6 @@ import { StatusPill } from './Status';
 interface StorageGuestsProps {
   storage: StorageInfo;
   guests: VmInfo[];
-  unreadGuests: VmInfo[];
 }
 
 function attachmentLabel(attachment: VmStorageAttachment): string {
@@ -21,7 +20,7 @@ function guestPrefix(vm: VmInfo): string {
   return vm.type === 'lxc' ? 'CT' : 'VM';
 }
 
-export function StorageGuests({ storage, guests, unreadGuests }: StorageGuestsProps) {
+export function StorageGuests({ storage, guests }: StorageGuestsProps) {
   let diskCount = 0;
   let diskBytes = 0;
   for (const vm of guests) {
@@ -46,30 +45,6 @@ export function StorageGuests({ storage, guests, unreadGuests }: StorageGuestsPr
         {guests.length > 0 && <p className="storage-guests__meta">{metaParts.join(' · ')}</p>}
       </header>
 
-      {unreadGuests.length > 0 && (
-        <div className="notice notice--warn storage-guests__notice" role="status">
-          <AlertTriangle size={15} />
-          <div>
-            <span>
-              <strong>Storage is unknown for {pluralize(unreadGuests.length, 'guest')}.</strong>{' '}
-              {unreadGuests.length === 1
-                ? 'Dashmox could not read its configuration, so it is not in this list.'
-                : 'Dashmox could not read their configurations, so they are not in this list.'}
-            </span>
-            <details>
-              <summary>Show guest details</summary>
-              <ul>
-                {unreadGuests.map((vm) => (
-                  <li key={`${vm.node}-${vm.vmid}`}>
-                    {vm.name} ({guestPrefix(vm)} {vm.vmid}) · {vm.node}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          </div>
-        </div>
-      )}
-
       {guests.length === 0 ? (
         <div className="mini-empty storage-guests__empty">
           <HardDrive size={22} />
@@ -82,7 +57,7 @@ export function StorageGuests({ storage, guests, unreadGuests }: StorageGuestsPr
             <ArrowLeftRight size={11} />
             Swipe the table sideways for node, CPU, memory, disks, and tags.
           </p>
-          <div className="table-scroll storage-guests__scroll">
+          <div className="table-scroll">
             <table className="vm-table storage-vm-table">
               <thead>
                 <tr>

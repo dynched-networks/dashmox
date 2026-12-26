@@ -248,7 +248,7 @@
       "icon title guests chevron"
       "icon usage usage usage";
     align-items: start;
-    gap: 9px 10px;
+    gap: 9px var(--storage-gap);
   }
   .storage-item__icon {
     grid-area: icon;
@@ -260,6 +260,7 @@
   }
   .storage-item__usage {
     grid-area: usage;
+    justify-self: start;
   }
   .storage-item__guests {
     grid-area: guests;
@@ -483,8 +484,8 @@
   .storage-guests__head {
     padding: 13px var(--storage-pad) 10px;
   }
-  .storage-guests__notice {
-    margin: 0 var(--storage-pad) 12px;
+  .storage-panel__notice {
+    margin: 0 16px 12px;
   }
   .storage-guests__empty {
     margin: 0 var(--storage-pad) 16px;

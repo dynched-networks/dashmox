@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeftRight, HardDrive, Info } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, HardDrive, Info } from 'lucide-react';
 import type { Overview, VmInfo } from '../../shared/types';
 import { formatBytes, pluralize } from '../lib/format';
 import { SnapshotsPanel } from '../components/SnapshotsPanel';
@@ -102,6 +102,29 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
           <p className="storage-panel__intro">
             Expand a storage device to see its details and the guests that use it.
           </p>
+          {unreadGuests.length > 0 && (
+            <div className="notice notice--warn storage-panel__notice" role="status">
+              <AlertTriangle size={15} />
+              <div>
+                <span>
+                  <strong>Storage is unknown for {pluralize(unreadGuests.length, 'guest')}.</strong>{' '}
+                  {unreadGuests.length === 1
+                    ? 'Dashmox could not read its configuration, so it is missing from the guest lists below.'
+                    : 'Dashmox could not read their configurations, so they are missing from the guest lists below.'}
+                </span>
+                <details>
+                  <summary>Show guest details</summary>
+                  <ul>
+                    {unreadGuests.map((vm) => (
+                      <li key={`${vm.node}-${vm.vmid}`}>
+                        {vm.name} ({vm.type === 'lxc' ? 'CT' : 'VM'} {vm.vmid}) · {vm.node}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              </div>
+            </div>
+          )}
           <div className="storage-list">
             {storages.map((storage) => (
               <StorageItem
@@ -109,7 +132,6 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
                 storage={storage}
                 clusterNodes={overview.nodes}
                 guests={guestsByStorage.get(storage.storage) ?? []}
-                unreadGuests={unreadGuests}
                 open={expanded.has(storage.storage)}
                 onToggle={() => toggleStorage(storage.storage)}
               />

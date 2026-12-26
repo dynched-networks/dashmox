@@ -9,12 +9,11 @@ interface StorageItemProps {
   storage: StorageInfo;
   clusterNodes: NodeInfo[];
   guests: VmInfo[];
-  unreadGuests: VmInfo[];
   open: boolean;
   onToggle: () => void;
 }
 
-export function StorageItem({ storage, clusterNodes, guests, unreadGuests, open, onToggle }: StorageItemProps) {
+export function StorageItem({ storage, clusterNodes, guests, open, onToggle }: StorageItemProps) {
   const activeNodes = storage.nodes.filter((node) => node.active && node.enabled).length;
   const nodeCount = storage.shared
     ? storage.nodes.length
@@ -22,6 +21,10 @@ export function StorageItem({ storage, clusterNodes, guests, unreadGuests, open,
   const hot = storage.usedFraction >= 0.85;
   const toggleId = `storage-toggle-${storage.storage}`;
   const panelId = `storage-panel-${storage.storage}`;
+  const toggleLabel = `${storage.storage}, ${storage.shared ? 'shared' : 'node-local'} storage, ${formatPercent(
+    storage.usedFraction,
+    1,
+  )} used, ${pluralize(guests.length, 'guest')}`;
 
   return (
     <article className={`storage-item${hot ? ' is-hot' : ''}${open ? ' is-open' : ''}`}>
@@ -32,6 +35,7 @@ export function StorageItem({ storage, clusterNodes, guests, unreadGuests, open,
           className="storage-item__toggle"
           aria-expanded={open}
           aria-controls={panelId}
+          aria-label={toggleLabel}
           onClick={onToggle}
         >
           <span className="storage-item__icon" aria-hidden="true">
@@ -57,12 +61,9 @@ export function StorageItem({ storage, clusterNodes, guests, unreadGuests, open,
                 {formatBytes(storage.used)} of {formatBytes(storage.total)} · {formatBytes(storage.avail)} free
               </span>
             </span>
-            <Meter
-              value={storage.usedFraction}
-              tone={usageTone(storage.usedFraction)}
-              size="md"
-              label={`${storage.storage} usage`}
-            />
+            <span className="storage-item__meter" aria-hidden="true">
+              <Meter value={storage.usedFraction} tone={usageTone(storage.usedFraction)} size="md" />
+            </span>
           </span>
           <span className="storage-item__guests">
             <Server size={14} aria-hidden="true" />
@@ -126,7 +127,7 @@ export function StorageItem({ storage, clusterNodes, guests, unreadGuests, open,
             <StorageNodeUsage storage={storage} clusterNodes={clusterNodes} />
           )}
         </div>
-        <StorageGuests storage={storage} guests={guests} unreadGuests={unreadGuests} />
+        <StorageGuests storage={storage} guests={guests} />
       </div>
     </article>
   );

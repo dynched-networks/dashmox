@@ -147,6 +147,8 @@ Set `PROXMOX_TOKEN_ID` to the full token ID (`user@realm!token-name`) and `PROXM
 
 When you press start, the server rebuilds the plan again from fresh facts. If anything is blocked, the run is rejected. Otherwise disks move for **up to the chosen number of VMs at a time**. Disks on the same VM still move one by one, because Proxmox locks a VM during a disk move. With the default of 1, disks move one at a time. After the first failed disk, no new moves start: moves already running finish, and waiting disks are marked skipped. You can stop a run while it is active — finished disks stay on the target.
 
+For live storage moves, Dashmox reads the Proxmox task log while each disk copy runs. Proxmox progress lines such as `mirror-scsi0: transferred 785.0 MiB of 50.0 GiB (1.53%) in 7s` set the disk progress bar, the copied size, and the overall run progress bar. The bar stays indeterminate when Proxmox prints no progress lines in the task log, for example on older Proxmox versions with a different log format. Progress follows the copy of the disk; the final configuration update after the copy can take a short moment. Live host migrations keep an indeterminate bar because they move no disk data.
+
 Safety checks in the planner:
 
 - Target storage must exist, be enabled and active, and accept `images` on each VM's node.

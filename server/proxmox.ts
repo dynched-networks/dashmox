@@ -28,6 +28,7 @@ import { MoveError, cancelledError, errorMessage, isCancelledError } from './err
 import { parseQemuDisks, parseQemuMedia, storagesForVm } from './planner.js';
 import type { ProxmoxClient } from './proxmox-client.js';
 import { aggregateStorages, parseStorageEntry, toNodeStatus, type RawStorageEntry } from './storage.js';
+import { latestDiskMoveProgress } from './task-progress.js';
 import { asBool, asNumber, enc, sleep } from './util.js';
 
 type RawObj = Record<string, unknown>;
@@ -930,9 +931,23 @@ export class ProxmoxEngine implements StorageEngine {
     hooks.onUpid(upid);
     hooks.onProgress(null, 'Copying disk in Proxmox…');
 
+    // Proxmox prints the copy progress in the task log. Use the newest line to
+    // set the job progress and copied size while the mirror task runs.
+    let lastPercent = -1;
+    const onProgressLines = (lines: string[]): void => {
+      const move = latestDiskMoveProgress(lines);
+      if (!move || move.percent < lastPercent) return;
+      lastPercent = move.percent;
+      const percentText = Number(move.percent.toFixed(2));
+      hooks.onProgress(
+        move.percent,
+        `Copying disk: ${move.transferredText} of ${move.totalText} (${percentText}%)`,
+      );
+    };
+
     const sourceNote = (): string =>
       request.deleteSource ? 'Source volume removed.' : 'Source kept as an unused disk.';
-    const outcome = await this.waitForTask(job.node, upid, signal);
+    const outcome = await this.waitForTask(job.node, upid, signal, onProgressLines);
     // The task finished or stopped, so the VM config may have changed. Refresh its storage list next time.
     this.vmStorageCache.delete(job.vmid);
     return this.settleTask(job.node, upid, outcome, {
@@ -992,8 +1007,14 @@ export class ProxmoxEngine implements StorageEngine {
   /**
    * Poll a Proxmox task until it stops. On cancellation, stop the task and
    * check whether it already finished before the stop request took effect.
+   * When `onLogLines` is given, read new task log lines while the task runs.
    */
-  private async waitForTask(node: string, upid: string, signal: AbortSignal): Promise<TaskOutcome> {
+  private async waitForTask(
+    node: string,
+    upid: string,
+    signal: AbortSignal,
+    onLogLines?: (lines: string[]) => void,
+  ): Promise<TaskOutcome> {
     const taskUrl = `/nodes/${enc(node)}/tasks/${enc(upid)}`;
     const readStatus = async (): Promise<{ state: string; exit: string }> => {
       const status = obj(await this.client.get<unknown>(`${taskUrl}/status`));
@@ -1002,12 +1023,24 @@ export class ProxmoxEngine implements StorageEngine {
         exit: typeof status.exitstatus === 'string' ? status.exitstatus.trim() : '',
       };
     };
+    let logStart = 0;
+    const readNewLogLines = async (): Promise<void> => {
+      try {
+        const { lines, nextStart } = await this.readTaskLogPage(node, upid, logStart);
+        if (nextStart <= logStart) return;
+        logStart = nextStart;
+        if (lines.length > 0) onLogLines?.(lines);
+      } catch {
+        // A log read can fail while the task keeps running. The next poll tries again.
+      }
+    };
 
     try {
       while (true) {
         if (signal.aborted) throw cancelledError();
         const { state, exit } = await readStatus();
         if (state === 'stopped') return { exit, lateFinish: false };
+        if (onLogLines) await readNewLogLines();
         await sleep(900, signal);
       }
     } catch (error) {
@@ -1064,26 +1097,43 @@ export class ProxmoxEngine implements StorageEngine {
     );
   }
 
+  /**
+   * Read one page of a Proxmox task log. Proxmox line numbers (`n`) are
+   * 1-based, while `start` is the count of lines to skip, so the next `start`
+   * is the last line number of this page.
+   */
+  private async readTaskLogPage(
+    node: string,
+    upid: string,
+    start: number,
+  ): Promise<{ lines: string[]; nextStart: number; rawCount: number }> {
+    const raw = await this.client.get<unknown>(`/nodes/${enc(node)}/tasks/${enc(upid)}/log`, {
+      start,
+      limit: 500,
+    });
+    const batch = arr(raw)
+      .map(obj)
+      .filter((line) => typeof line.t === 'string');
+    const lines: string[] = [];
+    for (const line of batch) {
+      const text = String(line.t).replace(/[\r\n]+$/g, '');
+      if (text.trim().length > 0) lines.push(text);
+    }
+    const lastLine = batch[batch.length - 1];
+    const lastNumber = lastLine && typeof lastLine.n === 'number' ? lastLine.n : NaN;
+    const nextStart =
+      Number.isFinite(lastNumber) && lastNumber > start ? lastNumber : start + batch.length;
+    return { lines, nextStart: Math.max(start, nextStart), rawCount: batch.length };
+  }
+
   /** Read the task log from the start in pages, so the returned tail holds the real error lines. */
   private async fetchTaskLog(node: string, upid: string): Promise<string | null> {
     const lines: string[] = [];
     let start = 0;
     for (let page = 0; page < 12; page += 1) {
-      const raw = await this.client.get<unknown>(`/nodes/${enc(node)}/tasks/${enc(upid)}/log`, {
-        start,
-        limit: 500,
-      });
-      const batch = arr(raw).map(obj).filter((line) => typeof line.t === 'string');
-      for (const line of batch) {
-        const text = String(line.t).replace(/[\r\n]+$/g, '');
-        if (text.trim().length > 0) lines.push(text);
-      }
-      if (batch.length < 500) break;
-      const lastLine = batch[batch.length - 1];
-      const lastNumber = lastLine && typeof lastLine.n === 'number' ? lastLine.n : NaN;
-      // Proxmox line numbers (`n`) are 1-based, while `start` is the count of lines to skip.
-      const nextStart = Number.isFinite(lastNumber) && lastNumber > start ? lastNumber : start + batch.length;
-      if (nextStart <= start) break;
+      const { lines: pageLines, nextStart, rawCount } = await this.readTaskLogPage(node, upid, start);
+      lines.push(...pageLines);
+      if (rawCount < 500 || nextStart <= start) break;
       start = nextStart;
     }
     return lines.length > 0 ? lines.slice(-10).join('\n') : null;

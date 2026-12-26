@@ -7,6 +7,7 @@ import { StatusPill } from './Status';
 
 interface StorageVmsPanelProps {
   storage: StorageInfo;
+  nodeCount: number;
   guests: VmInfo[];
   unreadGuests: VmInfo[];
   panelRef: RefObject<HTMLElement | null>;
@@ -27,6 +28,7 @@ function guestPrefix(vm: VmInfo): string {
 
 export function StorageVmsPanel({
   storage,
+  nodeCount,
   guests,
   unreadGuests,
   panelRef,
@@ -45,7 +47,7 @@ export function StorageVmsPanel({
   }
   const metaParts = [
     `${storage.shared ? 'Shared' : 'Node-local'} ${storageTypeLabel(storage.type)}`,
-    `${activeNodes}/${storage.nodes.length} nodes active`,
+    `${activeNodes}/${nodeCount} nodes active`,
   ];
   if (diskCount > 0) {
     metaParts.push(

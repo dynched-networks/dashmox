@@ -5,6 +5,7 @@
 .storage-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  align-items: start;
   gap: 16px;
 }
 .storage-card {
@@ -151,6 +152,61 @@
   font-family: var(--font-mono);
   font-size: 10px;
   line-height: 1.5;
+}
+.storage-nodes {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.storage-node {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.storage-node + .storage-node {
+  padding-top: 11px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+.storage-node__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.storage-node__pct {
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.storage-node__figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.storage-node__figures span {
+  white-space: nowrap;
+}
+.storage-node__figures b {
+  margin-left: 3px;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+}
+.storage-node__off {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.45;
 }
 .storage-card__vms {
   position: relative;

@@ -4,6 +4,7 @@ import type { Overview, VmInfo } from '../../shared/types';
 import { formatBytes, formatPercent, pluralize, storageTypeLabel } from '../lib/format';
 import { Meter, usageTone } from '../components/Meter';
 import { SnapshotsPanel } from '../components/SnapshotsPanel';
+import { StorageNodeUsage } from '../components/StorageNodeUsage';
 import { StorageVmsPanel } from '../components/StorageVmsPanel';
 import type { ToastKind } from '../components/Toasts';
 
@@ -103,6 +104,9 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
         <div className="storage-grid">
           {storages.map((storage) => {
             const activeNodes = storage.nodes.filter((node) => node.active && node.enabled).length;
+            const nodeCount = storage.shared
+              ? storage.nodes.length
+              : Math.max(overview.nodes.length, storage.nodes.length);
             const isSelected = selectedStorage === storage.storage;
             const guestCount = guestsByStorage.get(storage.storage)?.length ?? 0;
             return (
@@ -119,7 +123,7 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
                   <div className="storage-card__title">
                     <h3>{storage.storage}</h3>
                     <p>
-                      {storageTypeLabel(storage.type)} · {activeNodes}/{storage.nodes.length} nodes active
+                      {storageTypeLabel(storage.type)} · {activeNodes}/{nodeCount} nodes active
                     </p>
                   </div>
                   <span className={`badge ${storage.shared ? 'badge--accent' : 'badge--muted'}`}>
@@ -170,28 +174,30 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
                       )}
                     </div>
                   </div>
-                  <div className="storage-card__row">
-                    <span className="mini-label">Nodes</span>
-                    <div className="node-chip-row">
-                      {storage.nodes.length > 0 ? (
-                        storage.nodes.map((node) => {
-                          const state = !node.enabled ? 'disabled' : !node.active ? 'inactive' : 'active';
-                          return (
-                            <span
-                              key={node.node}
-                              className={`node-chip ${node.active && node.enabled ? 'is-on' : 'is-off'}`}
-                              title={`${node.node}: ${state}`}
-                            >
-                              <i />
-                              {node.node}
-                            </span>
-                          );
-                        })
-                      ) : (
-                        <span className="muted">Not configured</span>
-                      )}
+                  {(storage.shared || storage.nodes.length === 0) && (
+                    <div className="storage-card__row">
+                      <span className="mini-label">Nodes</span>
+                      <div className="node-chip-row">
+                        {storage.nodes.length > 0 ? (
+                          storage.nodes.map((node) => {
+                            const state = !node.enabled ? 'disabled' : !node.active ? 'inactive' : 'active';
+                            return (
+                              <span
+                                key={node.node}
+                                className={`node-chip ${node.active && node.enabled ? 'is-on' : 'is-off'}`}
+                                title={`${node.node}: ${state}`}
+                              >
+                                <i />
+                                {node.node}
+                              </span>
+                            );
+                          })
+                        ) : (
+                          <span className="muted">Not configured</span>
+                        )}
+                      </div>
                     </div>
-                  </div>
+                  )}
                   {storage.supportedFormats.length > 0 && (
                     <div className="storage-card__row">
                       <span className="mini-label">Formats</span>
@@ -199,6 +205,10 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
                     </div>
                   )}
                 </div>
+
+                {!storage.shared && (storage.nodes.length > 0 || overview.nodes.length > 0) && (
+                  <StorageNodeUsage storage={storage} clusterNodes={overview.nodes} />
+                )}
 
                 <button
                   type="button"
@@ -227,6 +237,11 @@ export function StoragePage({ overview, onOpenWizard, onSnapshotsDeleted, notify
       {selected && (
         <StorageVmsPanel
           storage={selected}
+          nodeCount={
+            selected.shared
+              ? selected.nodes.length
+              : Math.max(overview.nodes.length, selected.nodes.length)
+          }
           guests={guestsByStorage.get(selected.storage) ?? []}
           unreadGuests={unreadGuests}
           panelRef={vmsPanelRef}

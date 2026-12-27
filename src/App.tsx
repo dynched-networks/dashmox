@@ -40,7 +40,7 @@ function BootScreen() {
           <LogoMark size={68} decorative />
         </div>
         <span className="brand__name boot-name">
-          dashmox<span>.</span>
+          dashmox
         </span>
         <p>Reading cluster state…</p>
         <div className="boot-bars" aria-hidden="true">

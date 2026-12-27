@@ -1,5 +1,7 @@
 # Dashmox
 
+## ⚠️ Proof of concept: still under development, not ready for production
+
 A customizable Proxmox VE dashboard with a focused migration feature: move every disk for one VM or a saved group of VMs to new storage, or migrate a group of VMs to another host, in one operation.
 
 Dashmox is an initial proof of concept. It runs as a single Docker container and starts in a built-in demo mode, so you can try every screen before connecting a real cluster. A sign-in page protects the cockpit with one admin password.
